@@ -1,0 +1,896 @@
+<title>Tempest, From Scratch — a progressive Kotlin/Compose course</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root{
+    --bg:#07080b;
+    --bg-panel:#0d1117;
+    --bg-inset:#05070a;
+    --line:#1c2530;
+    --ink:#d8e6e6;
+    --ink-dim:#7e93a0;
+    --ink-faint:#4a5a66;
+    --cyan:#4dd9ea;
+    --cyan-dim:#2a7f8c;
+    --magenta:#ff4fc0;
+    --amber:#ffb545;
+    --green:#5bffa0;
+    --font-display: "JetBrains Mono","Cascadia Code",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+    --font-body: "Avenir Next","Segoe UI",-apple-system,"Helvetica Neue",Arial,sans-serif;
+    --font-mono: "JetBrains Mono","Fira Code",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+
+  *{ box-sizing:border-box; }
+  html{ color-scheme: dark; }
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--font-body);
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  body::before{
+    content:"";
+    position:fixed; inset:0;
+    pointer-events:none;
+    z-index:50;
+    background:repeating-linear-gradient(
+      to bottom,
+      rgba(255,255,255,0.012) 0px,
+      rgba(255,255,255,0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+    mix-blend-mode:overlay;
+  }
+
+  a{ color:var(--cyan); text-decoration:none; }
+  a:hover{ text-decoration:underline; }
+  a:focus-visible, button:focus-visible, summary:focus-visible{
+    outline:2px solid var(--cyan);
+    outline-offset:2px;
+  }
+
+  h1,h2,h3,h4{
+    font-family:var(--font-display);
+    text-wrap:balance;
+    font-weight:700;
+    letter-spacing:0.01em;
+    color:#fff;
+    margin:0;
+  }
+
+  code, pre{ font-family:var(--font-mono); }
+
+  /* ---------- shell layout ---------- */
+  .shell{
+    display:grid;
+    grid-template-columns: 300px minmax(0,1fr);
+    min-height:100vh;
+  }
+  @media (max-width: 880px){
+    .shell{ grid-template-columns: 1fr; }
+    .sidebar{ position:static; height:auto; border-right:none; border-bottom:1px solid var(--line); }
+  }
+
+  .sidebar{
+    position:sticky; top:0; height:100vh; overflow-y:auto;
+    border-right:1px solid var(--line);
+    background:var(--bg-panel);
+    padding:28px 22px 40px;
+    display:flex; flex-direction:column; gap:26px;
+  }
+  .brand{
+    display:flex; flex-direction:column; gap:6px;
+  }
+  .brand .mark{
+    font-family:var(--font-display);
+    font-size:12px;
+    letter-spacing:0.28em;
+    color:var(--cyan);
+    text-transform:uppercase;
+  }
+  .brand h1{
+    font-size:20px;
+    line-height:1.25;
+  }
+  .brand .sub{
+    color:var(--ink-dim);
+    font-size:13px;
+    font-family:var(--font-mono);
+  }
+
+  .progress-rail{
+    display:flex; flex-direction:column; gap:2px;
+  }
+  .progress-rail .rail-label{
+    font-family:var(--font-display);
+    font-size:11px;
+    letter-spacing:0.18em;
+    color:var(--ink-faint);
+    text-transform:uppercase;
+    margin-bottom:8px;
+  }
+  .nav-item{
+    display:grid;
+    grid-template-columns:16px 1fr;
+    gap:10px;
+    align-items:start;
+    padding:7px 8px;
+    border-radius:3px;
+    font-size:13px;
+    color:var(--ink-dim);
+  }
+  .nav-item:hover{ background:rgba(77,217,234,0.06); color:var(--ink); text-decoration:none; }
+  .nav-item .dot{
+    width:9px; height:9px; border-radius:50%;
+    margin-top:4px;
+    background:var(--bg-inset);
+    border:1.5px solid var(--ink-faint);
+  }
+  .nav-item[data-status="done"] .dot{ background:var(--green); border-color:var(--green); box-shadow:0 0 6px rgba(91,255,160,0.6); }
+  .nav-item[data-status="done"]{ color:var(--ink); }
+  .nav-item[data-status="upcoming"] .dot{ border-color:var(--ink-faint); }
+  .nav-item .num{ font-family:var(--font-mono); color:var(--ink-faint); margin-right:6px; }
+  .nav-item[data-status="done"] .num{ color:var(--cyan-dim); }
+
+  .rail-meter{
+    margin-top:4px;
+    height:4px; border-radius:2px;
+    background:var(--bg-inset);
+    overflow:hidden;
+    border:1px solid var(--line);
+  }
+  .rail-meter > span{
+    display:block; height:100%;
+    background:linear-gradient(90deg, var(--cyan-dim), var(--green));
+  }
+  .rail-count{ font-family:var(--font-mono); font-size:11px; color:var(--ink-faint); }
+
+  .sidebar-foot{
+    margin-top:auto;
+    font-family:var(--font-mono);
+    font-size:11.5px;
+    color:var(--ink-faint);
+    padding-top:16px;
+    border-top:1px solid var(--line);
+    line-height:1.7;
+  }
+  .sidebar-foot code{ color:var(--ink-dim); }
+
+  /* ---------- main content ---------- */
+  main{
+    padding: 56px clamp(20px, 5vw, 72px) 120px;
+    max-width:900px;
+  }
+  .content-col{ max-width:680px; }
+
+  .kicker{
+    font-family:var(--font-display);
+    font-size:12px;
+    letter-spacing:0.24em;
+    text-transform:uppercase;
+    color:var(--magenta);
+    margin-bottom:10px;
+  }
+  .intro-block h1{ font-size:clamp(28px,4vw,40px); margin-bottom:16px; }
+  .intro-block .lede{
+    font-size:17px; color:var(--ink); max-width:640px;
+  }
+  .intro-block .lede + .lede{ margin-top:14px; color:var(--ink-dim); }
+
+  .how-it-works{
+    margin-top:32px;
+    border:1px solid var(--line);
+    background:var(--bg-panel);
+    border-radius:4px;
+    padding:20px 22px;
+  }
+  .how-it-works h3{
+    font-size:13px; letter-spacing:0.16em; text-transform:uppercase;
+    color:var(--cyan); margin-bottom:12px;
+  }
+  .how-it-works ol{ margin:0; padding-left:20px; color:var(--ink-dim); font-size:14.5px; }
+  .how-it-works li{ margin-bottom:8px; }
+  .how-it-works li::marker{ color:var(--cyan-dim); font-family:var(--font-mono); }
+  .how-it-works code{ color:var(--amber); font-size:0.92em; }
+
+  section.phase{
+    padding-top:64px;
+    margin-top:64px;
+    border-top:1px solid var(--line);
+    scroll-margin-top:24px;
+  }
+  section.phase:first-of-type{ border-top:none; }
+
+  .phase-head{ margin-bottom:28px; }
+  .phase-eyebrow{
+    display:flex; align-items:center; gap:10px;
+    font-family:var(--font-display);
+    font-size:12px; letter-spacing:0.22em; text-transform:uppercase;
+    color:var(--ink-faint);
+    margin-bottom:12px;
+  }
+  .phase-eyebrow .status-chip{
+    font-size:10.5px; letter-spacing:0.14em;
+    padding:2px 8px; border-radius:2px;
+    border:1px solid var(--line);
+  }
+  .status-chip.done{ color:var(--green); border-color:rgba(91,255,160,0.35); background:rgba(91,255,160,0.06); }
+  .status-chip.upcoming{ color:var(--ink-faint); border-color:var(--line); }
+
+  .phase-head h2{ font-size:clamp(22px,3vw,28px); margin-bottom:8px; }
+  .phase-goal{ color:var(--ink-dim); font-size:15px; max-width:600px; }
+
+  .content-col h3{
+    font-size:15px; letter-spacing:0.03em;
+    color:var(--cyan);
+    margin-top:36px; margin-bottom:12px;
+    text-transform:uppercase;
+    font-size:13px; letter-spacing:0.14em;
+  }
+  .content-col p{ margin:0 0 14px; color:var(--ink); font-size:15px; }
+  .content-col p.dim{ color:var(--ink-dim); }
+  .content-col ul, .content-col ol{ margin:0 0 16px; padding-left:22px; color:var(--ink); font-size:15px; }
+  .content-col li{ margin-bottom:6px; }
+  .content-col strong{ color:#fff; font-weight:600; }
+
+  pre{
+    background:var(--bg-inset);
+    border:1px solid var(--line);
+    border-left:2px solid var(--cyan-dim);
+    border-radius:3px;
+    padding:16px 18px;
+    overflow-x:auto;
+    font-size:13px;
+    line-height:1.65;
+    margin:0 0 18px;
+    color:#c9e6e0;
+  }
+  pre code{ font-family:var(--font-mono); background:none; padding:0; }
+  :not(pre) > code{
+    background:rgba(77,217,234,0.08);
+    color:var(--cyan);
+    padding:1px 6px;
+    border-radius:3px;
+    font-size:0.86em;
+  }
+
+  .callout{
+    display:grid; grid-template-columns:auto 1fr;
+    gap:12px;
+    border:1px solid var(--line);
+    border-left:2px solid var(--magenta);
+    background:var(--bg-panel);
+    border-radius:3px;
+    padding:14px 16px;
+    margin:0 0 18px;
+    font-size:14px;
+    color:var(--ink-dim);
+  }
+  .callout .icon{ font-family:var(--font-display); color:var(--magenta); font-size:12px; letter-spacing:0.1em; padding-top:2px; }
+  .callout strong{ color:var(--ink); }
+  .callout a{ color:var(--magenta); }
+
+  .spec-ref{
+    border-left-color:var(--cyan-dim);
+  }
+  .spec-ref .icon{ color:var(--cyan); }
+  .spec-ref a{ color:var(--cyan); }
+
+  .done-check{
+    border:1px solid var(--line);
+    background:var(--bg-panel);
+    border-radius:4px;
+    padding:18px 20px;
+    margin-top:32px;
+  }
+  .done-check h4{
+    font-size:12px; letter-spacing:0.16em; text-transform:uppercase;
+    color:var(--green); margin-bottom:12px;
+  }
+  .done-check ul{ margin:0; padding:0; list-style:none; }
+  .done-check li{
+    display:grid; grid-template-columns:18px 1fr; gap:10px;
+    font-size:14px; color:var(--ink-dim); margin-bottom:8px;
+    font-family:var(--font-mono);
+  }
+  .done-check li::before{
+    content:"›";
+    color:var(--green);
+  }
+
+  .placeholder-card{
+    border:1px dashed var(--line);
+    border-radius:4px;
+    padding:22px 22px;
+    color:var(--ink-faint);
+    font-size:14px;
+  }
+  .placeholder-card .icon{ color:var(--ink-faint); font-family:var(--font-display); font-size:11px; letter-spacing:0.16em; text-transform:uppercase; margin-bottom:8px; display:block; }
+  .placeholder-card code{ color:var(--ink-dim); }
+
+  table{ border-collapse:collapse; width:100%; font-size:13.5px; margin-bottom:18px; }
+  th,td{ text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); }
+  th{ font-family:var(--font-display); font-size:11px; letter-spacing:0.1em; text-transform:uppercase; color:var(--ink-faint); }
+  td{ color:var(--ink-dim); font-family:var(--font-mono); font-size:13px; }
+  .table-wrap{ overflow-x:auto; margin-bottom:18px; }
+
+  @media (prefers-reduced-motion: reduce){
+    * { scroll-behavior:auto !important; }
+  }
+  html{ scroll-behavior:smooth; }
+</style>
+
+<div class="shell">
+  <nav class="sidebar" aria-label="Course phases">
+    <div class="brand">
+      <span class="mark">◈ Tempest — From Scratch</span>
+      <h1>A progressive course</h1>
+      <span class="sub">Kotlin · Jetpack Compose · MVVM+MVI</span>
+    </div>
+
+    <div class="progress-rail">
+      <div class="rail-label">Progress</div>
+      <div class="rail-meter"><span style="width:12%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">2 / 17 chapters written</div>
+
+      <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
+      <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
+      <a class="nav-item" data-status="done" href="#phase-1"><span class="dot"></span><span><span class="num">01</span>MVI skeleton</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-2"><span class="dot"></span><span><span class="num">02</span>Navigation shell + UI kit</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Testing pass</span></a>
+      <a class="nav-item" data-status="upcoming" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>Stretch goals</span></a>
+    </div>
+
+    <div class="sidebar-foot">
+      Mirrors <code>development_plan.md</code>. Finish a phase in the actual project → come back
+      and say "write the tutorial chapter for Phase N" → this page grows.
+    </div>
+  </nav>
+
+  <main>
+    <div class="content-col intro-block" id="intro">
+      <div class="kicker">Course · Living Document</div>
+      <h1>Tempest, From Scratch</h1>
+      <p class="lede">
+        A chapter-by-chapter walkthrough of building a Tempest-style tube shooter in Kotlin and
+        Jetpack Compose, using MVVM + MVI as the load-bearing architecture rather than an
+        afterthought. Each chapter corresponds 1:1 to a phase in <code>development_plan.md</code>.
+      </p>
+      <p class="lede">
+        This is not a finished course — it's written <strong>as the project gets built</strong>,
+        one phase at a time, so every chapter reflects code that actually exists and actually ran,
+        not a plan for code that might.
+      </p>
+
+      <div class="how-it-works">
+        <h3>How this course grows</h3>
+        <ol>
+          <li>Build the phase in the real Android project, following <code>development_plan.md</code>.</li>
+          <li>Once its "Done when" checklist is true on a real device/emulator, say so.</li>
+          <li>The matching chapter gets written from what was actually built — real file paths,
+              real code, real gotchas hit along the way — and the sidebar dot flips from
+              <span style="color:var(--ink-faint)">upcoming</span> to
+              <span style="color:var(--green)">done</span>.</li>
+          <li>Chapters before the current phase stay stable; nothing gets rewritten retroactively
+              except corrections.</li>
+        </ol>
+      </div>
+    </div>
+
+    <!-- ================= PHASE 0 ================= -->
+    <section class="phase" id="phase-0">
+      <div class="phase-head">
+        <div class="phase-eyebrow">
+          <span>Chapter 00</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>Project setup</h2>
+        <p class="phase-goal">Get a Compose project building with the right dependencies and
+          package skeleton before writing a single line of game logic.</p>
+      </div>
+
+      <div class="content-col">
+        <p>
+          Every phase in this course assumes you're working directly in Android Studio, on a
+          real device or emulator — not just reading. Install the latest stable Android Studio
+          if you haven't; it bundles the JDK and Kotlin plugin, so there's nothing else to set up
+          separately.
+        </p>
+
+        <h3>Create the project</h3>
+        <p>
+          <strong>File → New → New Project → Empty Activity</strong> (the Compose one, not the
+          legacy View-based "Empty Activity" — Android Studio labels the Compose template clearly
+          in recent versions). Set:
+        </p>
+        <ul>
+          <li>Name: <code>Tempest</code> (or your real app name)</li>
+          <li>Package name: <code>com.example.tempest</code> — swap <code>com.example</code> for
+            your own domain-reversed namespace if you have one; it doesn't matter for a learning
+            project, but pick it once and don't change it mid-course, package renames are a pain.</li>
+          <li>Minimum SDK: <strong>API 26</strong> — this is a deliberate floor, not the default.
+            Chapter 3 uses <code>BlurMaskFilter</code> for the vector glow effect, which works
+            reliably back to API 21, but 26 is where a few coroutine/lifecycle APIs we lean on
+            get simpler, so it's the pragmatic cutoff for this project.</li>
+        </ul>
+
+        <div class="callout spec-ref">
+          <span class="icon">SPEC §6</span>
+          <span>Min SDK, dependency list, and the full tech-stack rationale live in
+          <code>spec.md</code> §6 if you want the "why" behind each choice before typing.</span>
+        </div>
+
+        <h3>Add dependencies</h3>
+        <p>Open <code>gradle/libs.versions.toml</code> and add these entries (Android Studio's
+        template already gives you Compose BOM, activity-compose, and the Material3/core libs —
+        the ones below are what the template <em>doesn't</em> include):</p>
+
+        <pre><code>[versions]
+navigationCompose = "2.8.0"
+datastorePreferences = "1.1.1"
+kotlinxSerializationJson = "1.7.1"
+
+[libraries]
+navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
+datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastorePreferences" }
+kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycle" }</code></pre>
+
+        <p>Then in <code>app/build.gradle.kts</code>:</p>
+        <pre><code>plugins {
+    id("org.jetbrains.kotlin.plugin.serialization") version "2.0.20"
+    // ...existing compose/android plugins
+}
+
+dependencies {
+    implementation(libs.navigation.compose)
+    implementation(libs.datastore.preferences)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.lifecycle.viewmodel.compose)
+    // ...existing compose/core deps from the template
+
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.ui.test.junit4)
+}</code></pre>
+
+        <p class="dim">
+          The serialization plugin isn't optional decoration — Chapter 2's typed
+          <code>Route</code> sealed interface uses <code>@Serializable</code> so Compose
+          Navigation can encode/decode routes without hand-written string parsing. Skipping it
+          now just means adding it back in Chapter 2 under time pressure.
+        </p>
+
+        <h3>Package skeleton</h3>
+        <p>Right-click <code>com.example.tempest</code> in the project tree → New → Package, and
+        create these as empty packages (no files yet, just the folders — later chapters fill
+        them in one at a time):</p>
+
+        <pre><code>com.example.tempest/
+├── domain/
+│   ├── model/
+│   ├── engine/
+│   └── repository/
+├── data/
+│   ├── datastore/
+│   └── audio/
+└── presentation/
+    ├── nav/
+    ├── splash/
+    ├── menu/
+    ├── game/
+    └── uikit/</code></pre>
+
+        <p>
+          The three-layer split (<code>domain</code> / <code>data</code> / <code>presentation</code>)
+          is the backbone of the MVVM+MVI architecture this whole course builds toward: game rules
+          live in <code>domain</code> as plain Kotlin with zero Android imports, so they can be
+          unit-tested without an emulator — that pays off starting next chapter.
+        </p>
+
+        <h3>Init git</h3>
+        <pre><code>git init
+git add .
+git commit -m "Project scaffold: Compose template + dependencies + package skeleton"</code></pre>
+        <p class="dim">Android Studio's template already ships a reasonable <code>.gitignore</code>
+        for Android/Gradle — no changes needed there.</p>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>App builds and launches to the template's default Compose screen on a device/emulator.</li>
+            <li>All eight package folders from the tree above exist (empty is fine).</li>
+            <li><code>./gradlew build</code> succeeds from a clean checkout — proves the new
+              dependencies resolved, not just that Android Studio's cache is happy.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= PHASE 1 ================= -->
+    <section class="phase" id="phase-1">
+      <div class="phase-head">
+        <div class="phase-eyebrow">
+          <span>Chapter 01</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>MVI skeleton — no game yet</h2>
+        <p class="phase-goal">Wire up Intent → Reducer → State → View end to end on a fake
+          "StartGame" action, and prove the reducer is unit-testable before there's any actual
+          game logic to test.</p>
+      </div>
+
+      <div class="content-col">
+        <h3>MVI in one paragraph, for real this time</h3>
+        <p>
+          MVVM gives you a <code>ViewModel</code> exposing state to a <code>View</code>. MVI
+          (Model-View-<em>Intent</em>) is a stricter shape <em>inside</em> that ViewModel: every
+          user action becomes an explicit <code>Intent</code> value (not a direct method call
+          like <code>viewModel.incrementScore()</code>), a single <strong>reducer function</strong>
+          takes the current <code>State</code> plus an <code>Intent</code> and returns the
+          <em>next</em> state, and the View only ever renders state — it never mutates anything
+          directly. One input type, one output type, one function connecting them. That
+          constraint is the entire point: a reducer with that shape is trivial to unit test,
+          because it's just <code>(State, Intent) -&gt; State</code> — no mocking a ViewModel, no
+          Android runtime, just values in and values out.
+        </p>
+        <p>
+          The wrinkle for a <em>game</em> specifically: what about things that aren't user input,
+          like "a frame elapsed, move everything forward by 16ms"? Answer: that's an
+          <code>Intent</code> too (<code>Tick</code>). Time becomes just another input to the same
+          reducer, which is what makes the reducer <em>deterministic</em> and testable even though
+          the game runs in real time — feed it a fixed sequence of <code>Tick</code>s in a test and
+          you get a fixed, reproducible outcome.
+        </p>
+
+        <div class="callout">
+          <span class="icon">WHY</span>
+          <span><strong>Why not just call ViewModel methods directly?</strong> You can, and
+          plenty of production MVVM code does. The reason MVI's extra ceremony earns its keep
+          <em>here</em> specifically: a game has dozens of things that can happen in a single
+          frame (drag + fire + a collision + a level-clear check), and funneling all of them
+          through one reducer means there's exactly one place that decides what the state looks
+          like after all of that — no risk of two methods stepping on each other's partial
+          updates mid-frame.</span>
+        </div>
+
+        <h3>The contract</h3>
+        <p>Create <code>presentation/game/GameContract.kt</code>. Start small — this file grows
+        over the next several chapters, don't try to write the final version now:</p>
+
+        <pre><code>package com.example.tempest.presentation.game
+
+sealed interface GameIntent {
+    data object StartGame : GameIntent
+    data class Tick(val frameTimeNanos: Long) : GameIntent
+}
+
+data class GameState(
+    val status: GameStatus = GameStatus.Playing,
+    val frameCount: Long = 0,
+)
+
+enum class GameStatus { Playing, Paused, Warping, GameOver }
+
+sealed interface GameEffect
+// empty for now — Chapter 6 adds PlaySound, this stays a marker interface until then</code></pre>
+
+        <h3>The reducer — plain Kotlin, no Android</h3>
+        <p>Create <code>domain/engine/GameReducer.kt</code>. Note the package: this lives in
+        <code>domain</code>, not <code>presentation</code> — it must not import anything from
+        <code>android.*</code>, ever, for the rest of the project.</p>
+
+        <pre><code>package com.example.tempest.domain.engine
+
+import com.example.tempest.presentation.game.GameEffect
+import com.example.tempest.presentation.game.GameIntent
+import com.example.tempest.presentation.game.GameState
+import com.example.tempest.presentation.game.GameStatus
+
+object GameReducer {
+    fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> =
+        when (intent) {
+            is GameIntent.StartGame ->
+                state.copy(status = GameStatus.Playing) to emptyList()
+
+            is GameIntent.Tick ->
+                state.copy(frameCount = state.frameCount + 1) to emptyList()
+        }
+}</code></pre>
+
+        <p class="dim">
+          Returning <code>Pair&lt;GameState, List&lt;GameEffect&gt;&gt;</code> instead of just
+          <code>GameState</code> looks like overkill with an empty effect list, but retrofitting
+          effects onto a reducer that was only ever tested as returning bare <code>State</code>
+          is a bigger rewrite later than paying this small cost now.
+        </p>
+
+        <h3>The ViewModel — thin glue, not where logic lives</h3>
+        <pre><code>package com.example.tempest.presentation.game
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.tempest.domain.engine.GameReducer
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+
+class GameViewModel : ViewModel() {
+    private val _state = MutableStateFlow(GameState())
+    val state: StateFlow&lt;GameState&gt; = _state
+
+    private val _effects = Channel&lt;GameEffect&gt;(Channel.BUFFERED)
+    val effects = _effects.receiveAsFlow()
+
+    fun onIntent(intent: GameIntent) {
+        val (nextState, effects) = GameReducer.reduce(_state.value, intent)
+        _state.value = nextState
+        effects.forEach { effect -&gt;
+            viewModelScope.launch { _effects.send(effect) }
+        }
+    }
+}</code></pre>
+
+        <p>
+          <code>onIntent</code> is the <strong>only</strong> public entry point besides the two
+          read-only flows. Nothing outside this class ever reaches in and sets <code>_state</code>
+          directly — that discipline is what keeps "every state change goes through the reducer"
+          true as the app grows, rather than being true only by convention on day one.
+        </p>
+
+        <h3>A screen that just proves the wiring</h3>
+        <pre><code>package com.example.tempest.presentation.game
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.compose.viewModel
+
+@Composable
+fun GameScreen(viewModel: GameViewModel = viewModel()) {
+    val state by viewModel.state.collectAsState()
+
+    Column(Modifier.fillMaxSize().padding(24.dp)) {
+        Text("status: ${'$'}{state.status}")
+        Text("frameCount: ${'$'}{state.frameCount}")
+        Button(onClick = { viewModel.onIntent(GameIntent.StartGame) }) {
+            Text("Start")
+        }
+    }
+}</code></pre>
+        <p class="dim">
+          This is throwaway UI — real HUD/Canvas rendering starts in Chapter 3, real navigation
+          into this screen in Chapter 2. Right now the only job is proving state flows out and
+          intents flow in.
+        </p>
+
+        <h3>The first test — and why it needs no emulator</h3>
+        <p>Create <code>test/.../domain/engine/GameReducerTest.kt</code> under
+        <code>src/test</code> (JVM unit tests, not <code>src/androidTest</code>):</p>
+
+        <pre><code>package com.example.tempest.domain.engine
+
+import com.example.tempest.presentation.game.GameIntent
+import com.example.tempest.presentation.game.GameState
+import com.example.tempest.presentation.game.GameStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class GameReducerTest {
+    @Test
+    fun `StartGame sets status to Playing`() {
+        val initial = GameState(status = GameStatus.GameOver)
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.StartGame)
+
+        assertEquals(GameStatus.Playing, result.status)
+        assertEquals(emptyList&lt;Any&gt;(), effects)
+    }
+
+    @Test
+    fun `Tick increments frameCount`() {
+        val initial = GameState(frameCount = 5)
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 0))
+
+        assertEquals(6, result.frameCount)
+    }
+}</code></pre>
+
+        <p>
+          Run it with <strong>Run → Run 'GameReducerTest'</strong> or <code>./gradlew test</code>.
+          It finishes in well under a second, on the JVM, with no device or emulator attached —
+          that speed is the entire payoff of keeping <code>GameReducer</code> free of Android
+          imports. Every enemy behavior, every collision rule, every scoring edge case for the
+          rest of this project gets tested exactly this way.
+        </p>
+
+        <div class="callout spec-ref">
+          <span class="icon">SPEC §7, §17</span>
+          <span>The full contract shape (all intents/effects the finished game needs) is in
+          <code>spec.md</code> §7.1; the testing philosophy this chapter demonstrates is spelled
+          out in §17.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Tapping Start in the running app flips the on-screen status text to "Playing".</li>
+            <li>Both reducer tests pass via <code>./gradlew test</code>.</li>
+            <li><code>GameReducer.kt</code> has zero <code>android.*</code> imports — check by
+              reading the import block, not by assuming.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= PHASE 2..16 placeholders ================= -->
+    <section class="phase" id="phase-2">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 02</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Navigation shell + Atari UI kit</h2>
+        <p class="phase-goal">Splash → Menu → Game routing with a single NavController owner, plus
+          the vector-styled button/panel components every later screen reuses.</p>
+      </div>
+      <div class="content-col">
+        <div class="placeholder-card">
+          <span class="icon">Not written yet</span>
+          Build this phase in the project (see <code>development_plan.md</code> Phase 2), then
+          ask for this chapter and it'll be written from the real code.
+        </div>
+      </div>
+    </section>
+
+    <section class="phase" id="phase-3">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 03</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Tube renderer, static</h2>
+        <p class="phase-goal">The Canvas projection math that turns a WebShape into a glowing
+          vector tube on screen.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 3.</div></div>
+    </section>
+
+    <section class="phase" id="phase-4">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 04</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Player movement — the spinner feel</h2>
+        <p class="phase-goal">Drag gesture to lane-snap movement, including wraparound.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 4.</div></div>
+    </section>
+
+    <section class="phase" id="phase-5">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 05</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Shooting</h2>
+        <p class="phase-goal">Fire-rate-limited projectiles traveling down the active lane.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 5.</div></div>
+    </section>
+
+    <section class="phase" id="phase-6">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 06</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Flipper enemy, collisions, HUD</h2>
+        <p class="phase-goal">The first real enemy, projectile/enemy collision, and a HUD that
+          reads state without forcing full-tree recomposition.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 6.</div></div>
+    </section>
+
+    <section class="phase" id="phase-7">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 07</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Spikes (baseline, per-lane)</h2>
+        <p class="phase-goal">Every lane grows a shootable spike hazard after early levels.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 7.</div></div>
+    </section>
+
+    <section class="phase" id="phase-8">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 08</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Warp transition + second web shape</h2>
+        <p class="phase-goal">Level-clear warp sequence, and the first open (non-wraparound) web
+          shape to prove that boundary logic.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 8.</div></div>
+    </section>
+
+    <section class="phase" id="phase-9">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 09</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Game over, high score, SkillStep</h2>
+        <p class="phase-goal">Closing the full loop: death, initials entry, persistence, and the
+          real SkillStep starting-level picker.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 9.</div></div>
+    </section>
+
+    <section class="phase" id="phase-10">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 10</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Superzapper (2-charge rule)</h2>
+        <p class="phase-goal">First press clears the field, second press kills one random enemy.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 10.</div></div>
+    </section>
+
+    <section class="phase" id="phase-11">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 11</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Full enemy roster</h2>
+        <p class="phase-goal">Tanker (with cargo variants), Spiker, Fuseball, Pulsar — the
+          biggest single phase in the project.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 11.</div></div>
+    </section>
+
+    <section class="phase" id="phase-12">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 12</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Remaining web shapes + recoloring</h2>
+        <p class="phase-goal">Toward all 16 shapes, and the palette shift that makes the level-17
+          repeat cycle visually distinct.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 12.</div></div>
+    </section>
+
+    <section class="phase" id="phase-13">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 13</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Audio &amp; haptics</h2>
+        <p class="phase-goal">Wiring every GameEffect to a sound/vibration, and nothing else.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 13.</div></div>
+    </section>
+
+    <section class="phase" id="phase-14">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 14</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Polish pass</h2>
+        <p class="phase-goal">Glow upgrade, particles, screen shake, fuller warp animation.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 14.</div></div>
+    </section>
+
+    <section class="phase" id="phase-15">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 15</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Testing pass</h2>
+        <p class="phase-goal">Backfilling reducer/nav coverage across everything built so far.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 15.</div></div>
+    </section>
+
+    <section class="phase" id="phase-16">
+      <div class="phase-head">
+        <div class="phase-eyebrow"><span>Chapter 16</span><span class="status-chip upcoming">upcoming</span></div>
+        <h2>Stretch goals</h2>
+        <p class="phase-goal">Invisible levels, infinite random shapes, controller input, and
+          whatever else gets picked up à la carte.</p>
+      </div>
+      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 16.</div></div>
+    </section>
+
+  </main>
+</div>
