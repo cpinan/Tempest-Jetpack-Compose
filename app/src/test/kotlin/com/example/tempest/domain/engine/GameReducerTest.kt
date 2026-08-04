@@ -1221,4 +1221,183 @@ class GameReducerTest {
         assertEquals(3.5f, result.spikerSpawnTimerSec, 0.001f)  // reset to SPIKER_SPAWN_INTERVAL_SEC
         assertEquals(1, result.enemiesSpawnedThisLevel)
     }
+
+    // === Phase 11 Fuseball Tests ===
+
+    @Test
+    fun `A Fuseball's depth increases by exactly FUSEBALL_SPEED times dt while climbing`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val fuseballSpeed = 0.35f
+        val dtSec = 0.016666667f
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 0, depth = 0.5f, jumpCooldown = 1f)),
+        )
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(0.5f + fuseballSpeed * dtSec, fuseball.depth, 0.001f)
+    }
+
+    @Test
+    fun `A Fuseball's depth clamps at 1f and does not exceed it with a large dt`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 0,  // player at lane 0
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 3, depth = 0.99f, jumpCooldown = 5f)),  // enemy far from player
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L  // 0.5s, clamped to 0.1s by the reducer
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(1f, fuseball.depth, 0.001f)
+    }
+
+    @Test
+    fun `A Fuseball off cooldown jumps to an adjacent lane, direction determined by (randomSeed plus id) mod 2`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 4, lane = 5, depth = 0.5f, jumpCooldown = 0f)),
+        )
+        // randomSeed=0, id=4 -> (0+4).mod(2) == 0 -> jumpForward == true -> lane 5 -> 6
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 0))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(6, fuseball.lane)
+        assertEquals(0.8f, fuseball.jumpCooldown, 0.001f)  // reset to FUSEBALL_JUMP_COOLDOWN_SEC
+    }
+
+    @Test
+    fun `A Fuseball with a randomSeed plus id that is odd jumps backward instead`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 5, lane = 5, depth = 0.5f, jumpCooldown = 0f)),
+        )
+        // randomSeed=0, id=5 -> (0+5).mod(2) == 1 -> jumpForward == false -> lane 5 -> 4
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 0))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(4, fuseball.lane)
+    }
+
+    @Test
+    fun `A Fuseball still on cooldown does NOT jump even off Playing status is fine but timer positive`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 5, depth = 0.5f, jumpCooldown = 5f)),
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 0))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(5, fuseball.lane)  // unchanged, still cooling down
+        assertTrue(fuseball.jumpCooldown < 5f)  // cooldown ticked down though
+    }
+
+    @Test
+    fun `A Fuseball jump wraps around on a closed web (lane 15 forward becomes lane 0)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 4, lane = 15, depth = 0.5f, jumpCooldown = 0f)),
+        )
+        // id=4, randomSeed=0 -> jumpForward == true -> lane 15 -> wraps to 0
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 0))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(0, fuseball.lane)
+    }
+
+    @Test
+    fun `A Fuseball jump clamps at the boundary on an open web instead of wrapping`() {
+        val openWeb = WebShape(
+            vertices = listOf(Offset(1f, 0f), Offset(0f, 1f), Offset(-1f, 0f), Offset(0f, -1f)),
+            closed = false,
+        )
+        val initial = GameState(
+            web = openWeb,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 5, lane = 0, depth = 0.5f, jumpCooldown = 0f)),
+        )
+        // id=5, randomSeed=0 -> jumpForward == false -> lane 0 backward -> clamps at 0, no wraparound
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 0))
+
+        val fuseball = result.enemies[0] as Enemy.Fuseball
+        assertEquals(0, fuseball.lane)
+    }
+
+    @Test
+    fun `A Fuseball at the rim on the player's exact lane captures and costs a life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 5, depth = 1f, jumpCooldown = 5f)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.lives)
+        assertEquals(0, result.enemies.size)
+    }
+
+    @Test
+    fun `A Fuseball at the rim one lane away from the player also captures -- unsafe to be near`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 6, depth = 1f, jumpCooldown = 5f)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.lives)
+        assertEquals(0, result.enemies.size)
+    }
+
+    @Test
+    fun `A Fuseball at the rim two lanes away from the player does NOT capture`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 7, depth = 1f, jumpCooldown = 5f)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(3, result.lives)
+        assertEquals(1, result.enemies.size)
+    }
+
+    @Test
+    fun `Destroying a Fuseball via collision awards 50 points`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 3, depth = 0.5f, jumpCooldown = 5f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+            score = 100,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.enemies.size)
+        assertEquals(0, result.projectiles.size)
+        assertEquals(150, result.score)  // 100 + 50
+    }
 }

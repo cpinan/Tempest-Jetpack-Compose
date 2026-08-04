@@ -13,7 +13,7 @@ sealed interface GameIntent {
     data class Drag(val deltaAngleDeg: Float) : GameIntent
     data object FireDown : GameIntent
     data object FireUp : GameIntent
-    data class Tick(val frameTimeNanos: Long) : GameIntent
+    data class Tick(val frameTimeNanos: Long, val randomSeed: Int = 0) : GameIntent
     data class SubmitInitials(val initials: String) : GameIntent
     data object ExitToMenu : GameIntent
     data class ZapperPressed(val randomSeed: Int) : GameIntent
@@ -39,6 +39,8 @@ data class GameState(
     val nextSpawnLane: Int = 0,
     val spikerSpawnTimerSec: Float = 2f,
     val nextSpikerSpawnLane: Int = 0,
+    val fuseballSpawnTimerSec: Float = 3f,
+    val nextFuseballSpawnLane: Int = 0,
     val spikes: Map<Int, Float> = emptyMap(),
     val enemiesSpawnedThisLevel: Int = 0,
     val warpTimerSec: Float = 0f,

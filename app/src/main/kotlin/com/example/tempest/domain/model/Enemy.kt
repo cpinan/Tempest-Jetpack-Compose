@@ -26,4 +26,16 @@ sealed interface Enemy {
         override val depth: Float,
         val direction: Int,
     ) : Enemy
+
+    /** Climbs steadily toward the rim like Flipper, but independently jumps to an adjacent lane
+     * on its own cooldown throughout the climb (spec.md §3) -- the combination is what makes its
+     * trajectory unpredictable even though the depth component alone isn't. Its capture radius is
+     * wider than other enemies': unsafe within 1 lane of its position at the rim, not just an
+     * exact-lane match. */
+    data class Fuseball(
+        override val id: Long,
+        override val lane: Int,
+        override val depth: Float,
+        val jumpCooldown: Float,
+    ) : Enemy
 }

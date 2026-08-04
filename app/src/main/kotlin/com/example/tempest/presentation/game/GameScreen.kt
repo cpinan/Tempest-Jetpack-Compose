@@ -67,7 +67,7 @@ fun GameScreen(
     LaunchedEffect(Unit) {
         while (isActive) {
             withFrameNanos { frameTimeNanos ->
-                viewModel.onIntent(GameIntent.Tick(frameTimeNanos))
+                viewModel.onIntent(GameIntent.Tick(frameTimeNanos, randomSeed = Random.nextInt()))
             }
         }
     }

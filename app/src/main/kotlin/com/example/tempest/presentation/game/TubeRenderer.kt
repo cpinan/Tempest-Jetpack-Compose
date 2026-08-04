@@ -135,6 +135,7 @@ fun TubeRenderer(
                 val color = when (enemy) {
                     is Enemy.Flipper -> TempestColors.Amber
                     is Enemy.Spiker -> TempestColors.CyanDim
+                    is Enemy.Fuseball -> TempestColors.Ink
                 }
                 drawCircle(
                     color = color,

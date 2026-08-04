@@ -21,6 +21,10 @@ private const val SPIKE_SHOOT_SCORE = 10
 private const val SPIKER_SPEED = 0.25f           // depth/sec climb/retreat rate
 private const val SPIKER_SPAWN_INTERVAL_SEC = 3.5f
 private const val SPIKER_SCORE = 50
+private const val FUSEBALL_SPEED = 0.35f          // depth/sec climb rate
+private const val FUSEBALL_JUMP_COOLDOWN_SEC = 0.8f
+private const val FUSEBALL_SPAWN_INTERVAL_SEC = 4f
+private const val FUSEBALL_SCORE = 50
 
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
@@ -30,11 +34,22 @@ object GameReducer {
         return if (forwardDist <= backwardDist) (currentLane + 1).mod(laneCount) else (currentLane - 1).mod(laneCount)
     }
 
+    /** Shortest lane distance between two lanes, respecting the web's topology -- wraparound on a
+     * closed web, plain difference on an open one. Same distance concept `stepTowardPlayer` uses. */
+    private fun laneDistance(laneA: Int, laneB: Int, laneCount: Int, closed: Boolean): Int {
+        return if (closed) {
+            minOf((laneA - laneB).mod(laneCount), (laneB - laneA).mod(laneCount))
+        } else {
+            kotlin.math.abs(laneA - laneB)
+        }
+    }
+
     /** Score awarded for destroying an enemy (spec.md §13). Extend this with a new branch whenever
      * a new Enemy subtype is added -- the compiler will force it via exhaustiveness. */
     private fun scoreFor(enemy: Enemy): Int = when (enemy) {
         is Enemy.Flipper -> FLIPPER_SCORE
         is Enemy.Spiker -> SPIKER_SCORE
+        is Enemy.Fuseball -> FUSEBALL_SCORE
     }
 
     fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> {
@@ -56,6 +71,8 @@ object GameReducer {
                     nextSpawnLane = 0,
                     spikerSpawnTimerSec = 2f,
                     nextSpikerSpawnLane = 0,
+                    fuseballSpawnTimerSec = 3f,
+                    nextFuseballSpawnLane = 0,
                     fireCooldownSec = 0f,
                     nextProjectileId = 0L,
                     spikes = (0 until web.vertices.size).associateWith { 0f },
@@ -193,6 +210,8 @@ object GameReducer {
                                 nextSpawnLane = 0,
                                 spikerSpawnTimerSec = 2f,
                                 nextSpikerSpawnLane = 0,
+                                fuseballSpawnTimerSec = 3f,
+                                nextFuseballSpawnLane = 0,
                                 fireCooldownSec = 0f,
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
@@ -216,7 +235,10 @@ object GameReducer {
 
                     // 2. Move existing enemies: Flipper climbs toward rim (clamped at 1f), flips toward
                     //    player's lane once near the rim and off-cooldown; Spiker oscillates up/down its
-                    //    lane, flipping direction at each end (spec.md §3).
+                    //    lane, flipping direction at each end; Fuseball climbs steadily like Flipper but
+                    //    independently jumps to an adjacent lane on its own cooldown regardless of depth,
+                    //    direction chosen from (tick randomSeed + this enemy's id) so multiple Fuseballs
+                    //    don't all jump the same way (spec.md §3, spec.md §17 determinism requirement).
                     val movedEnemies = state.enemies.map { enemy ->
                         when (enemy) {
                             is Enemy.Flipper -> {
@@ -236,6 +258,21 @@ object GameReducer {
                                 if (newDepth >= 1f) { newDepth = 1f; newDirection = -1 }
                                 if (newDepth <= 0f) { newDepth = 0f; newDirection = 1 }
                                 enemy.copy(depth = newDepth, direction = newDirection)
+                            }
+                            is Enemy.Fuseball -> {
+                                val newDepth = (enemy.depth + FUSEBALL_SPEED * dtSec).coerceAtMost(1f)
+                                var newLane = enemy.lane
+                                var newCooldown = enemy.jumpCooldown - dtSec
+                                if (newCooldown <= 0f && laneCount > 0) {
+                                    val jumpForward = (intent.randomSeed + enemy.id.toInt()).mod(2) == 0
+                                    newLane = if (state.web.closed) {
+                                        if (jumpForward) (enemy.lane + 1).mod(laneCount) else (enemy.lane - 1).mod(laneCount)
+                                    } else {
+                                        if (jumpForward) (enemy.lane + 1).coerceAtMost(laneCount - 1) else (enemy.lane - 1).coerceAtLeast(0)
+                                    }
+                                    newCooldown = FUSEBALL_JUMP_COOLDOWN_SEC
+                                }
+                                enemy.copy(depth = newDepth, lane = newLane, jumpCooldown = newCooldown)
                             }
                         }
                     }
@@ -295,6 +332,19 @@ object GameReducer {
                         enemiesSpawnedThisLevel += 1
                     }
 
+                    // 5c. Fuseball spawn -- independent timer, same pattern as 5b.
+                    var fuseballSpawnTimer = state.fuseballSpawnTimerSec - dtSec
+                    var nextFuseballSpawnLane = state.nextFuseballSpawnLane
+                    if (fuseballSpawnTimer <= 0f && laneCount > 0) {
+                        enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Fuseball(
+                            id = nextEnemyId, lane = nextFuseballSpawnLane, depth = 0f, jumpCooldown = FUSEBALL_JUMP_COOLDOWN_SEC,
+                        )
+                        nextEnemyId += 1
+                        nextFuseballSpawnLane = (nextFuseballSpawnLane + 1).mod(laneCount)
+                        fuseballSpawnTimer = FUSEBALL_SPAWN_INTERVAL_SEC
+                        enemiesSpawnedThisLevel += 1
+                    }
+
                     // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed,
                     //    +score (type-dependent, see scoreFor()). Each projectile can only destroy one enemy
                     //    (track consumed projectile ids).
@@ -333,12 +383,17 @@ object GameReducer {
 
                     val finalScore = state.score + scoreGain + spikeScoreGain
 
-                    // 8. Capture: only a surviving Flipper at the rim (depth >= 1f) on the player's exact
-                    //    lane costs a life (spec.md §3 -- Spiker doesn't attack directly, it just bounces
-                    //    off the rim and retreats).
+                    // 8. Capture: Flipper captures on an exact-lane rim contact; Fuseball is "unsafe to
+                    //    be near even off your exact lane" (spec.md §3), so its capture radius is wider
+                    //    -- rim contact within 1 lane, not just an exact match; Spiker never captures.
                     var lives = state.lives
                     val enemiesAfterCapture = survivingEnemies.filter { enemy ->
-                        val captured = enemy is Enemy.Flipper && enemy.depth >= 1f && enemy.lane == state.playerLane
+                        val captured = when (enemy) {
+                            is Enemy.Flipper -> enemy.depth >= 1f && enemy.lane == state.playerLane
+                            is Enemy.Spiker -> false
+                            is Enemy.Fuseball -> enemy.depth >= 1f &&
+                                laneDistance(enemy.lane, state.playerLane, laneCount, state.web.closed) <= 1
+                        }
                         if (captured) lives -= 1
                         !captured
                     }
@@ -382,6 +437,8 @@ object GameReducer {
                         nextSpawnLane = nextSpawnLane,
                         spikerSpawnTimerSec = spikerSpawnTimer,
                         nextSpikerSpawnLane = nextSpikerSpawnLane,
+                        fuseballSpawnTimerSec = fuseballSpawnTimer,
+                        nextFuseballSpawnLane = nextFuseballSpawnLane,
                         score = finalScore,
                         lives = finalLives,
                         status = finalStatus,
