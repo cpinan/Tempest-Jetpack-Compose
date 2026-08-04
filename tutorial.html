@@ -366,31 +366,48 @@
 
   <main>
     <div class="content-col intro-block" id="intro">
-      <div class="kicker">Course · Living Document</div>
+      <div class="kicker">Course · 20 chapters · MIT licensed</div>
       <h1>Tempest, From Scratch</h1>
       <p class="lede">
-        A chapter-by-chapter walkthrough of building a Tempest-style tube shooter in Kotlin and
-        Jetpack Compose, using MVVM + MVI as the load-bearing architecture rather than an
-        afterthought. Each chapter corresponds 1:1 to a phase in <code>development_plan.md</code>.
+        A chapter-by-chapter walkthrough of building a playable Tempest-style tube shooter in Kotlin
+        and Jetpack Compose, using MVVM + MVI as the load-bearing architecture rather than an
+        afterthought — from an empty Android Studio project to a game that runs on a real phone.
       </p>
       <p class="lede">
-        This is not a finished course — it's written <strong>as the project gets built</strong>,
-        one phase at a time, so every chapter reflects code that actually exists and actually ran,
-        not a plan for code that might.
+        Every chapter was written from the real, reviewed code <strong>after</strong> that phase
+        actually shipped. Not from a plan, not from an outline — from what was in the repository once
+        it built, passed its tests and ran on a device.
+      </p>
+      <p class="lede">
+        Which means <strong>the wrong turns are still in it</strong>. A control that ran at double
+        speed on a 120Hz phone and looked perfect on every emulator. A test that passed for the wrong
+        reason. Help text describing behaviour the code had deleted two chapters earlier. Those are
+        the parts that transfer to whatever you are actually building.
       </p>
 
       <div class="how-it-works">
-        <h3>How this course grows</h3>
+        <h3>How to read this</h3>
         <ol>
-          <li>Build the phase in the real Android project, following <code>development_plan.md</code>.</li>
-          <li>Once its "Done when" checklist is true on a real device/emulator, say so.</li>
-          <li>The matching chapter gets written from what was actually built — real file paths,
-              real code, real gotchas hit along the way — and the sidebar dot flips from
-              <span style="color:var(--ink-faint)">upcoming</span> to
-              <span style="color:var(--green)">done</span>.</li>
-          <li>Chapters before the current phase stay stable; nothing gets rewritten retroactively
-              except corrections.</li>
+          <li><strong>Chapters 00–08</strong> build the skeleton: project setup, a pure MVI reducer,
+              navigation, the tube renderer, movement, shooting, the first enemy, spikes and the
+              level warp.</li>
+          <li><strong>Chapters 09–14</strong> make it a game: game over and persistence, the
+              superzapper, the full five-enemy roster, every web shape, audio and haptics, and a
+              readability pass driven by actually playing it.</li>
+          <li><strong>Chapters 15–19</strong> are where it gets interesting: a pseudo-3D rewrite, a
+              real disassembly compared against our invented rules, a frame-rate bug in the controls,
+              particles and bloom added without touching game state, and four defects that one
+              unfamiliar phone found in ten minutes.</li>
+          <li>Each chapter ends with a <em>Done when</em> checklist and a <em>Verified</em> note
+              recording what was actually confirmed — and, just as often, what was not.</li>
         </ol>
+        <p class="dim" style="margin-bottom:0;">
+          Source, issues and the full project history:
+          <a href="https://github.com/cpinan/Tempest-Jetpack-Compose">github.com/cpinan/Tempest-Jetpack-Compose</a>.
+          MIT licensed. <em>Tempest</em> is a trademark of Atari Interactive, Inc.; this is an
+          independent, non-commercial study reimplementation containing no original Atari code or
+          assets.
+        </p>
       </div>
     </div>
 

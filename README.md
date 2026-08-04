@@ -19,12 +19,21 @@ Open source under the [MIT licence](LICENSE).
 
 **➡️ [Read it online](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html)**
 
-This repository exists to be *read*, not just run. The tutorial is a 20-chapter course that
-builds the whole app from an empty Android Studio project — and every chapter was written from
-the real, reviewed code **after** that phase actually shipped, so it documents what happened
-rather than what was planned. That includes the bugs: a frame-rate-dependent control that only
-misbehaved above 60Hz, a test that passed for the wrong reason, and four defects that one
-unfamiliar phone found in ten minutes.
+This repository exists to be *read*, not just run. The tutorial is a 20-chapter course that builds
+the whole app from an empty Android Studio project — and every chapter was written from the real,
+reviewed code **after** that phase actually shipped, so it documents what happened rather than what
+was planned.
+
+That distinction is the whole point. Most tutorials show you the finished path; this one keeps the
+wrong turns in, because the wrong turns are where the transferable lessons are:
+
+- **[A control bug you cannot see](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-17)** — steering that ran at double speed on a 120Hz phone and looked perfect on every emulator, because a `withFrameNanos` callback threw its frame time away.
+- **[Where decorative state belongs](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-18)** — adding particles, screen shake and bloom without putting a single new field in `GameState`.
+- **[One unfamiliar phone](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-19)** — nineteen phases on Pixels and emulators; ten minutes on a Motorola foldable found four real bugs.
+- **[Reading a disassembly](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-16)** — finding the mechanics we had silently invented, and why its *behaviour* was worth copying but its *numbers* were not.
+
+Useful if you want to see MVI hold up under something harder than a list screen, or Compose `Canvas`
+pushed past charts and progress bars into a 60-plus-fps game loop.
 
 <details>
 <summary><b>All 20 chapters</b></summary>
@@ -52,15 +61,17 @@ itself is [`tutorial.html`](tutorial.html).)_
 
 ## Screenshots
 
-| Title screen | Level 1 — circle tube |
-|---|---|
-| ![Menu](docs/screenshots/menu.png) | ![Gameplay on level 1](docs/screenshots/gameplay-level-1.png) |
-| Hub-and-spoke menu with the SkillStep start-level picker | The claw (magenta) straddles one wedge; Flippers are amber X's; spikes grow out of the far ring |
+Captured on a physical Motorola Razr 50 Ultra, not an emulator.
 
-| Level 35 — plus tube, second colour set | Enemy codex |
+| Level 1 — circle tube | Title screen |
 |---|---|
-| ![Gameplay on level 35](docs/screenshots/gameplay-level-35.png) | ![Enemy codex](docs/screenshots/enemy-codex.png) |
-| All 16 arcade geometries cycle, recolouring every 16 levels | In-game reference that mirrors the reducer's scoring table exactly |
+| ![Gameplay on level 1](docs/screenshots/gameplay-level-1.png) | ![Menu](docs/screenshots/menu.png) |
+| The claw (magenta) straddles a whole wedge, Flippers are amber X's, shots are lane-width dashes, and spikes grow out of the far ring | Hub-and-spoke menu with the SkillStep start-level picker |
+
+| Level 88 — sixth colour set, mid-explosion | Enemy codex |
+|---|---|
+| ![Gameplay on level 88](docs/screenshots/gameplay-level-88.png) | ![Enemy codex](docs/screenshots/enemy-codex.png) |
+| The tube recolours every 16 levels. Magenta shards on the left are a real death burst caught mid-flight | In-game reference, generated from the same per-enemy dispatch the reducer scores with |
 
 ---
 

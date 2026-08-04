@@ -138,28 +138,37 @@ and a genuinely clearable level structure throughout.
 Every numbered phase (0-19) is done and all 20 tutorial chapters are written. What follows is
 deliberately-deferred work, ranked. Nothing here blocks anything else.
 
-### 1. Playtest and balance — needs a human, not a model
+### 1. Movement polish — **named by a real play session**, top of the list
 
-The single highest-value item, and the one that can't be delegated. Nothing in the current build has
-been balanced by an actual play session.
+A play session reaching level 88 / 7,450 points returned one piece of feedback: *"we still need to
+polish the movements."* That promotes movement from guesswork to the single confirmed defect. The
+open question is **which layer**:
 
-**New in Phase 17 and never played at all** — these fixed a genuine frame-rate bug, but the numbers
-that replaced it are still untested by hand:
+| Candidate | Where | Note |
+|---|---|---|
+| Lane-snap is discrete, the stick is continuous | `GameReducer.Drag`, `dragAccumulatorDeg` | **Strongest suspect.** A slow push produces *no* motion until a full lane's worth of angle accumulates, so gentle corrections feel dead. Unquestioned since Chapter 4, and never revisited when the stick became a velocity control in Chapter 15. |
+| Turn rate | `MAX_DEG_PER_SEC = 240f` (`RotaryJoystick.kt`) | Chosen by reasoning in Chapter 17, never measured. |
+| Response curve / dead zone | `responseCurve`, `DEAD_ZONE = 0.08f` | Same. |
+| No visual interpolation between lanes | `TubeRenderer` | The claw jumps a whole wedge at a time; even with perfect input handling that *reads* as coarse. |
 
-- `MAX_DEG_PER_SEC = 240f` (`RotaryJoystick.kt`). The old value was frame-rate dependent and ran at
-  ~540 deg/sec on a 120Hz phone; 240 is a considered guess, not a measured one.
-- `responseCurve` (`scaled * (0.35 + 0.65*scaled)`) and `DEAD_ZONE = 0.08f`, same file.
-- `OPENING_SPEED_SCALE = 0.55f` / `FULL_SPEED_LEVEL = 9` (`GameReducer.kt`). Is level 1 gentle or
-  sluggish? Nobody has played it.
+**Ask which one before changing any of them** — they want different fixes, two sit in different
+layers, and guessing would repeat Chapter 17's documented mistake.
 
-**Older guesses, still unmeasured:**
+### 1a. Remaining balance — played through without complaint, still unmeasured
 
+"Ok for now" is weak positive evidence, not a tuning pass. These constants were all encountered in a
+real session and drew no comment, which is worth something but is not verification:
+
+- `OPENING_SPEED_SCALE = 0.55f` / `FULL_SPEED_LEVEL = 9` (`GameReducer.kt`). Levels 1-8 were played
+  and drew no "too slow" complaint, but were never compared against an alternative.
+- The steering constants are listed under **1** above, since movement is the named defect.
 - `ENEMY_FIRE_INTRO_LEVEL = 3` was chosen from **one** observation of a stationary player dying at
   score 0 in ~6s. It is a guess, not a tuned value.
 - `ENEMY_FIRE_INTERVAL_SEC = 1.6f`, `ENEMY_BULLET_SPEED = 1.4f`, and the `min(3, level/8)+1`
   concurrency cap are the reference's shape with our numbers.
-- Fuseball rail-invulnerability (shootable only during the middle 60% of a crossing) is authentic
-  but may be frustrating in practice — it was never played against.
+- Fuseball rail-invulnerability (shootable only during the middle 60% of a crossing) is authentic.
+  Fuseballs appear from level 11 and a session reached 88, so this *was* played against without
+  complaint -- the strongest "probably fine" on this list.
 - `WARP_DURATION_SEC = 2.2f` — is it enough time to react during the dive?
 - `waveSizeFor(tier) = min(8 + 3*tier, 30)` was invented, not sourced.
 - The per-tier `+15%` speed scale, capped at tier 4. Arbitrary.
@@ -267,16 +276,27 @@ under MIT with GitHub Pages serving the tutorial. 162 JVM + 8 instrumented tests
 and running as `com.carlospinan.tempest.atari` on a physical **Motorola Razr 50 Ultra** (Android 16,
 165Hz) as well as the Pixel 8 Pro API 33 emulator.
 
-**Real play has started.** The Razr's own saved state after the Phase 19 install read
-`HIGH SCORE: 7450` and `SKILLSTEP LEVEL: 88` -- someone has genuinely been playing this, which is
-the first time that has been true. **No balance feedback has been given yet, so nothing in the list
-below has moved.** Note the SkillStep is past level 80, meaning the invisible-web set (65-80) and
-generated shapes (100+) are both within easy reach of a normal session now.
+**Real play has happened, and there is real feedback.** The Razr's saved state read
+`HIGH SCORE: 7450` / `SKILLSTEP LEVEL: 88`, and the verdict was:
 
-**The next action is still a play session's *feedback*, and it needs the user — not a model.**
-Everything below this line is blocked on that, because the remaining decisions are feel questions,
-and every attempt to settle them from a reference or a screenshot produced a worse answer than one
-round of "this doesn't feel right" did.
+> "so far is good, I think we still need to polish the movements, but for now is ok"
+
+Two things follow from that, and they should not be blurred together:
+
+1. **Movement is the confirmed next piece of work.** It is no longer a guess on a list -- it is the
+   one thing a real play session named. What is *not* known is which part: the stick's rate
+   (`MAX_DEG_PER_SEC = 240f`), its response curve, the dead zone, the lane-snap accumulator in the
+   reducer's `Drag` handler, or the fact that steering is lane-*discrete* while the stick is
+   continuous, so a slow push produces no motion at all until a whole lane's worth of angle
+   accumulates. That last one is the strongest suspect and has never been questioned since
+   Chapter 4.
+2. **Everything else is "ok for now"** -- explicitly not "correct". Enemy fire, Fuseball
+   vulnerability, warp duration and wave size were all played through without complaint, which is
+   weak positive evidence, not a tuning pass.
+
+**Next action: ask which part of the movement feels wrong before changing anything.** The four
+candidates above want different fixes and two of them are in different layers. Guessing would repeat
+exactly the mistake Chapter 17 documented -- a plausible number chosen without measurement.
 
 ### Ask about these specifically
 
