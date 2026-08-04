@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 18 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 11/17 chapters written
+**Last updated:** 2026-08-04 · **Repo:** git initialized, 23 commits, builds green
+(`./gradlew build` passing) · **Tutorial:** 12/17 chapters written
 
 ---
 
@@ -24,6 +24,8 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 
 | 9 | Game over, high score, SkillStep — split into 9a (domain/persistence) + 9b (UI/nav): `HighScoreRepository` + DataStore impl (spec.md §15 schema), `GameState.isNewHighScore`/`highScoreAtStart` computed at all 3 death paths against the correct per-tick score, `SubmitInitials`/`ExitToMenu` intents give `GameEffect` its first real variants (`SaveHighScore`/`RequestExitToMenu`), `Tick`'s `Warping`-only gate generalized to a `when` covering `GameOver`/`Paused` too (closes the Phase 8 known gap), `GameScreen`'s GameOver `VectorPanel` overlay (conditional initials entry, z-order-correct over the Fire button), `GameViewModel` manual-DI factory, real `MenuScreen` SkillStep picker (drag gesture, 1..99, persisted), `TempestNavHost` wires `onExitToMenu` to `popUpTo(Menu){inclusive=true}`, 10 more reducer tests (51 total) | Haiku (delegated, 2 calls) | Reviewed both diffs line-for-line — byte-for-byte match except one unauthorized `build.gradle.kts` edit in 9b (a lint disable), independently reproduced the underlying lint crash before accepting it rather than trusting the claim (same scrutiny Phase 5's similar case got). Independently rebuilt both times, 51/51 green. On-device: the most thorough pass yet — cleared app data for a true first run, drove the SkillStep drag (1→19), verified both overlay variants (plain MENU at score 0, initials-entry at score 150), typed real initials via `adb shell input text`, confirmed `HIGH SCORE: 150` reads back correctly after a real DataStore round-trip, confirmed system-back after `RequestExitToMenu` backgrounds the app rather than resurrecting Game, and incidentally reconfirmed Chapter 8's warp still fires correctly post-refactor (level auto-advanced 19→20 mid-run) |
 | 10 | Superzapper 2-charge rule: `zapperCharges: Int` (2 per level), `ZapperPressed(randomSeed: Int)` -- randomness threaded in as an intent param rather than called from inside the reducer (same externalize-the-input pattern as `Tick(frameTimeNanos)`), first press clears the field via `GameEffect.ZapperFiredAll` (charges 2→1), second kills one enemy chosen via `.mod()` on the seed via `GameEffect.ZapperFiredRandom` (charges 1→0), third+ is a no-op, recharges to 2 on `StartGame` and on every warp completion, ZAP button + HUD charge-pip indicator, 8 more reducer tests (59 total) | Haiku (delegated) | Reviewed diff line-for-line — byte-for-byte match across all 4 files, no unauthorized edits this time. Independently rebuilt, 59/59 green. On-device: first press cleared the field and visibly dropped the pip row 2→1; this also organically triggered Chapter 8's warp (empty field + a prior spawn already satisfies that trigger too) -- an unplanned but correct cross-system interaction, not staged. Confirmed pips read 2/2 again immediately after the warp completed. Didn't catch a live second-press/third-press on-device (same fast-capture friction Chapter 7/8 already hit) -- those two paths rest on exact-match unit tests instead |
+
+| 11 | Full enemy roster (biggest phase, 4 sub-delegations in dependency order: Spiker → Fuseball → Pulsar → Tanker, not dev-plan's listed order — Tanker's cargo-split needs Fuseball/Pulsar to exist first): `Enemy` sealed interface grows to 5 subtypes, `scoreFor()`/capture-`when` become exhaustive per-type dispatch (Flipper 150, Spiker 50 no-capture, Fuseball 50 + proximity-radius capture via new `laneDistance()` helper, Pulsar 200 never-removed lane-wide discharge, Tanker 100 splits into 2 cargo enemies). `Tick` gains an optional `randomSeed: Int = 0` (default keeps all 68 prior tests compiling unchanged) for Fuseball's jump direction and Tanker's cargo-tier weighting — same externalize-the-randomness pattern Phase 10 established, now proven for continuous per-frame AI, not just discrete player intents. Tanker's split required moving `nextEnemyId`'s declaration earlier and rewriting collision (step 6) from `.filter` to an explicit loop (destroying a Tanker adds 2 enemies, `.filter` can only remove). Each enemy has its own independent spawn timer (weighted-spawner consolidation turned out unnecessary — re-reading Phase 11's actual "Done when" showed only Tanker's cargo needed tier-weighting, not a rearchitecture of all 4 timers). 42 new/adjusted reducer tests across the 4 sub-phases (101 total) | Haiku (delegated, 4 calls) | 3 of 4 diffs were byte-for-byte matches on first review. Tanker's had a real deviation: split children spawned at depth 0 / a fixed depth instead of the Tanker's own lane/depth, the delegate's own summary citing "avoid premature capture" as unrequested game-feel reasoning it applied unilaterally instead of flagging. Reverted to spec; the fix then exposed a bug in my own test (asserted 2 Flippers survive a same-lane rim-split without ever checking `lives` — with the correct depth both are captured same-tick, an intended consequence per spec's "dangerous for what it releases"). Split into two corrected tests. Independently rebuilt after every sub-phase (68→79→89→101 tests, all green, zero regressions). On-device after each sub-phase confirmed the new enemy spawns and renders in its own distinct color; at one point captured all of Flipper/Spiker/Fuseball simultaneously on screen in one screenshot. Did not catch a live Pulsar telegraph cycle or Tanker split on-device (multi-second timers lose the race against fast stationary-player death, same friction since Chapter 7) — both rest on exact-match unit tests |
 
 Phase 0/1 tutorial chapters were written *before* implementation and matched the shipped code
 exactly. Phases 2-7's chapters were written *after*, from the real (and reviewed/corrected) code.
@@ -84,8 +86,10 @@ per-lane spikes + a GameOver overlay with conditional initials entry, real game 
 closed 16-lane circle and an open 10-lane arc, warping between them on clear. High score + last
 SkillStep level persist for real via DataStore across app restarts (verified with `pm clear` +
 relaunch, not just within a session). Superzapper (2 charges/level, full-clear then random-kill)
-is wired end to end with a ZAP button and HUD pip indicator. First full playable core loop, start
-to finish, now with its one special weapon.
+is wired end to end with a ZAP button and HUD pip indicator. Full 5-enemy roster is live — Flipper,
+Spiker, Fuseball, Pulsar, Tanker all spawnable, each with distinct movement/capture/scoring rules
+and its own independent spawn timer; Tanker's cargo shifts with difficulty tier. First full
+playable core loop, start to finish, with its full intended cast of threats.
 
 ---
 
@@ -93,42 +97,37 @@ to finish, now with its one special weapon.
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 11 | Full enemy roster: Tanker (cargo variants), Spiker, Fuseball, Pulsar | Haiku, 4 sub-delegations | Largest phase — one enemy per agent call |
 | 12 | Remaining web shapes toward 16 + palette recoloring | Haiku | |
 | 13 | Audio + haptics | Haiku | |
 | 14 | Polish pass: glow upgrade, particles, screen shake, fuller warp animation | **Sonnet** | Not delegated — feel isn't checklist-verifiable by a cheap model |
 | 15 | Testing pass: backfill reducer/nav coverage | Haiku | |
 | 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
 
-Tutorial chapters for phases 11–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
+Tutorial chapters for phases 12–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
 gets written for real once its phase is built and reviewed, per the workflow in `delegation_plan.md` §3.
 
 ---
 
 ## Next action — resume here
 
-**Phase 11 (full enemy roster), not yet started — first sub-phase is 11a, Tanker.** A multi-phase
-run (9→13) is in progress in the current session; if resuming cold instead, treat each sub-phase
-independently per the workflow below. This is dev-plan's largest phase, already flagged for
-4 separate delegations (one enemy per agent call, same reasoning as Phase 9's a/b split) — do not
-attempt all four enemies in one Haiku call.
+**Phase 12 (remaining web shapes toward 16 + palette recoloring), not yet started.** A multi-phase
+run (9→13) is in progress in the current session; if resuming cold instead, this phase stands alone
+fine.
 
-To resume: read this file, then spec.md §3 (full roster table + the `Enemy` sealed-interface code
-block — `Tanker`/`Spiker`/`Fuseball`/`Pulsar` data classes and `TankerCargo`/`PulsarPulseState`
-enums are all specified there already, just not yet added to `Enemy.kt`) and development_plan.md's
-Phase 11 section before writing each delegation prompt. Order matters less than getting each one
-exactly right — dev plan doesn't mandate Tanker first, but Tanker's cargo-split logic references
-Fuseball/Pulsar existing as spawnable types at higher `difficultyTier`, so building Tanker last
-(11d) avoids a forward-reference to enemy types that don't exist yet in earlier sub-phases; building
-it first just means its split logic can't be exercised until the others land. Either order is fine
-as long as `Enemy` stays a `sealed interface` the whole way and each sub-phase's `when` branches in
-`GameReducer`'s enemy-movement step (currently only handles `is Enemy.Flipper`) get extended, not
-duplicated into a parallel pipeline. Fuseball explicitly needs the same seeded/injected-RNG pattern
-Phase 10 just established for the superzapper (`randomSeed`-as-intent-or-state-field, never a
-`Random` call inside the reducer) — spec.md §17 calls this out by name. Pulsar's charge/discharge
-telegraph timing is a game-feel judgment call (dev plan: "get the telegraph timing readable before
-calling this done, an untelegraphed instant-kill is bad game feel") — give the delegate an exact
-timing constant rather than leaving it to guess, the same way every timing-sensitive phase since
-Phase 4 has. Everything currently in `app/`, `spec.md`, `development_plan.md`, `delegation_plan.md`,
-`tutorial.html`, and this file is committed (`git log --oneline` for history) — `git status` should
-be clean.
+To resume: read this file, then spec.md §4 (level shapes & topology — closed vs. open, the v1 build
+order note) and §9.2 (`LevelFactory`'s `shapes` list / `paletteIndexFor`/`difficultyTierFor`, already
+wired for a generic modulo cycle since Phase 8) and development_plan.md's Phase 12 section.
+`LevelFactory.kt` currently has exactly 2 shapes (`circleWeb(16)`, `openArcWeb(10, 270f)`) in its
+`shapes` list — this phase adds more closed polygons (square, triangle, cross, star, …) and more
+open shapes toward the full 16, each just a new function + one more list entry, no reducer changes
+needed (the cycle math already handles any list length). `colorPaletteIndex`-driven recoloring
+(spec.md §8.6) is the other half: `paletteIndexFor(level)` already exists
+(`(level-1)/16`) but nothing consumes it yet — `TubeRenderer`/`GameScreen` currently hardcode
+`TempestColors.Cyan` for every tube line regardless of level, so this phase needs to thread a
+palette (a small `List<Color>` or similar, indexed by `paletteIndexFor`) through so level 17+ reads
+as visually distinct from level 1-16 even when the shape repeats. "Done when" per dev plan: cycling
+through 16 levels shows 16 distinct shapes; level 17 reuses level 1's shape in a different palette —
+that second half needs an on-device check across at least 2 palette cycles (SkillStep can jump
+straight to level 17 to test this without playing through 16 levels first). Everything currently in
+`app/`, `spec.md`, `development_plan.md`, `delegation_plan.md`, `tutorial.html`, and this file is
+committed (`git log --oneline` for history) — `git status` should be clean.

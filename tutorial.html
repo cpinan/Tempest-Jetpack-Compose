@@ -347,7 +347,7 @@
       <a class="nav-item" data-status="done" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
       <a class="nav-item" data-status="done" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
       <a class="nav-item" data-status="done" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
+      <a class="nav-item" data-status="done" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
@@ -2308,12 +2308,221 @@ GameScreen(
 
     <section class="phase" id="phase-11">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 11</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 11</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Full enemy roster</h2>
-        <p class="phase-goal">Tanker (with cargo variants), Spiker, Fuseball, Pulsar — the
-          biggest single phase in the project.</p>
+        <p class="phase-goal">Spiker, Fuseball, Pulsar, Tanker — the biggest single phase in the
+          project, built as four separate delegations in dependency order.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 11.</div></div>
+
+      <div class="content-col">
+        <p class="dim">
+          Dev-plan order lists Tanker first, but Tanker's cargo-split logic needs Fuseball and
+          Pulsar to already exist as real, instantiable types — so the actual build order was
+          Spiker → Fuseball → Pulsar → Tanker, four independent delegations instead of one, same
+          reasoning Chapter 9 already applied to game-over/persistence.
+        </p>
+
+        <h3>One "add a branch" tax per new enemy, paid four times</h3>
+        <p>
+          Every sealed-<code>when</code> the reducer already had — enemy movement, collision
+          scoring, capture rules — is exhaustive over <code>Enemy</code>'s subtypes. Adding a new
+          subtype doesn't just mean writing that enemy's behavior; the compiler forces a decision
+          at every existing branch point too. That's <em>why</em> Flipper's original flat
+          <code>scoreGain += FLIPPER_SCORE</code> became a real <code>scoreFor(enemy)</code>
+          function the moment Spiker needed a different point value, and why the original
+          any-enemy-at-the-rim capture check became a per-type <code>when</code> the moment Spiker
+          needed to NOT capture at all:
+        </p>
+        <pre><code>private fun scoreFor(enemy: Enemy): Int = when (enemy) {
+    is Enemy.Flipper -> FLIPPER_SCORE
+    is Enemy.Spiker -> SPIKER_SCORE
+    is Enemy.Fuseball -> FUSEBALL_SCORE
+    is Enemy.Pulsar -> PULSAR_SCORE
+    is Enemy.Tanker -> TANKER_SCORE
+}</code></pre>
+        <p class="dim">
+          Five branches by the end of the chapter, one added per sub-phase. This is deliberate
+          design, not incidental churn — Kotlin's exhaustiveness check is doing real work here,
+          catching "you added an enemy but forgot to decide what it scores" at compile time instead
+          of at 2am during a playtest.
+        </p>
+
+        <h3>Spiker — the baseline extension</h3>
+        <p>
+          Oscillates up and down its lane (<code>direction: +1</code>/<code>-1</code>, flips at
+          depth 0 and 1) instead of climbing one-directionally like Flipper, and actively extends
+          <code>spikes[lane]</code> to at least its own depth while it travels:
+        </p>
+        <pre><code>grownSpikes[enemy.lane] = maxOf(current, enemy.depth).coerceAtMost(1f)</code></pre>
+        <p>
+          <code>max()</code>, never subtraction — retreating never un-lays the trail it already
+          left, matching "leaves a hazard behind, can retreat to safety" (spec.md §3): the
+          <em>enemy</em> gets safer to approach, the <em>spike</em> stays exactly as dangerous. Does
+          not capture the player on rim contact — its threat is purely indirect.
+        </p>
+
+        <h3>Fuseball — randomness enters the picture, and Tick has to carry it</h3>
+        <p>
+          Climbs steadily like Flipper, but independently jumps to an adjacent lane on its own
+          cooldown regardless of depth — an unpredictable trajectory even though the depth
+          component alone isn't. The jump direction needed real randomness for the first time in
+          this project's <em>continuous</em> simulation (as opposed to Chapter 10's discrete,
+          player-triggered zapper press), and spec.md §17 is explicit that randomness has to be
+          seeded/injected, not called live inside the pure reducer. The fix: <code>Tick</code>
+          itself grows an optional field.
+        </p>
+        <pre><code>data class Tick(val frameTimeNanos: Long, val randomSeed: Int = 0) : GameIntent</code></pre>
+        <p>
+          <code>GameScreen</code>'s game loop supplies <code>Random.nextInt()</code> once per frame
+          — the same impure edge every other <code>Random</code> call in this codebase lives at.
+          The default <code>= 0</code> meant every one of the 68 tests that existed before this
+          sub-phase kept compiling and passing completely unchanged; nothing needed touching. Each
+          Fuseball folds its own <code>id</code> into that shared per-tick seed so multiple
+          Fuseballs on screen don't all jump the same direction:
+        </p>
+        <pre><code>val jumpForward = (intent.randomSeed + enemy.id.toInt()).mod(2) == 0</code></pre>
+        <p>
+          Capture radius is wider than Flipper's exact-lane check — "unsafe to be near even off
+          your exact lane" (spec.md §3) becomes a real proximity check reusing the same
+          wraparound-aware distance math <code>stepTowardPlayer</code> (Chapter 6) already
+          established, factored out into a shared <code>laneDistance()</code> helper.
+        </p>
+
+        <h3>Pulsar — a stateful hazard that has to damage exactly once</h3>
+        <p>
+          Fixed in one lane, never moves, cycles <code>Idle → Charging (1s telegraph) →
+          Discharging (0.5s) → Idle</code> forever. The one genuinely tricky part: "electrifies its
+          lane" means danger is lane-based, not depth-based like every other enemy's rim-contact
+          check — but <code>Discharging</code> spans roughly 30 ticks at 60fps, and naively checking
+          "is the player in this lane while Discharging" on every one of those ticks would drain
+          about 30 lives per pulse instead of 1. Damage only applies at the exact
+          <code>Charging → Discharging</code> transition edge, tracked with a per-tick counter built
+          up inside the same enemy-movement <code>map</code> that already computes everyone else's
+          movement — the same mutable-accumulator-inside-a-transform style the collision step
+          already used for <code>scoreGain</code>:
+        </p>
+        <pre><code>PulsarPulseState.Charging -> {
+    newState = PulsarPulseState.Discharging
+    newTimer = PULSAR_DISCHARGE_SEC
+    if (enemy.lane == state.playerLane) pulsarDischargeHitsThisTick += 1
+}</code></pre>
+        <p>
+          Unlike every other enemy, a Pulsar is <em>never removed</em> by successfully hitting the
+          player — "punishes camping a lane" implies a persistent, repeating hazard the player must
+          actively avoid or destroy, not a one-shot capture-and-vanish. Only normal projectile
+          collision takes it off the field, for 200 points — the roster's highest, reflecting that
+          it's the hardest to safely approach. The render color doubles as the telegraph itself
+          (<code>InkDim</code> → <code>Amber</code> → <code>Cyan</code>) so the one-second warning
+          window is an actual visible cue, not just a correct backend timer — the dev plan
+          explicitly flagged "untelegraphed instant-kill is bad game feel" as a real risk here, not
+          just a missing-feature checkbox.
+        </p>
+
+        <h3>Tanker — the one that needed the other three, and reshaped the pipeline a little</h3>
+        <p>
+          Slowly climbs, never changes lane, never attacks directly — "not dangerous itself at
+          range, dangerous for what it releases" (spec.md §3). On reaching the rim un-shot, or on
+          being destroyed by a projectile, it splits into two enemies of its own type at its own
+          lane/depth:
+        </p>
+        <pre><code>private fun splitTankerCargo(tanker: Enemy.Tanker, nextId: Long): List&lt;Enemy&gt; {
+    val makeChild: (Long) -> Enemy = when (tanker.cargo) {
+        TankerCargo.FLIPPERS -> { id -> Enemy.Flipper(id = id, lane = tanker.lane, depth = tanker.depth, ...) }
+        TankerCargo.FUSEBALLS -> { id -> Enemy.Fuseball(id = id, lane = tanker.lane, depth = tanker.depth, ...) }
+        TankerCargo.PULSARS -> { id -> Enemy.Pulsar(id = id, lane = tanker.lane, depth = tanker.depth, ...) }
+    }
+    return listOf(makeChild(nextId), makeChild(nextId + 1))
+}</code></pre>
+        <p>
+          Cargo is weighted by <code>LevelFactory.difficultyTierFor(level)</code> (already existed,
+          from Chapter 8's level-cycle work): tier 0 is always <code>FLIPPERS</code>; tier 1 draws
+          from a 4-slot pool still favoring <code>FLIPPERS</code>; tier 2+ draws from a 5-slot pool
+          favoring the more dangerous <code>FUSEBALLS</code>/<code>PULSARS</code>. The pool index
+          reuses <code>Tick</code>'s existing <code>randomSeed</code> — no new UI wiring needed,
+          Fuseball's sub-phase already built the plumbing.
+        </p>
+        <p>
+          Splitting mid-simulation — adding enemies instead of only ever removing or moving them —
+          needed two small, deliberate changes to the reducer's control flow. The
+          <code>nextEnemyId</code> counter, previously declared down inside the enemy-spawn step,
+          moved up to right after projectile movement so a rim-reached Tanker can mint fresh ids for
+          its children before the existing spawn steps even run. And the collision step changed from
+          a <code>.filter { }</code> expression to an explicit loop, because <code>filter</code> can
+          only ever remove elements — destroying a Tanker needs to remove the Tanker <em>and</em> add
+          two others. Every other enemy type's collision behavior through that loop is byte-identical
+          to what `.filter` produced before; only the Tanker branch does anything new.
+        </p>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>Split children inherit the Tanker's position on purpose, and that has a real
+          gameplay consequence worth naming.</strong> The delegate initially had split children spawn
+          fresh at depth 0 (or a fixed depth for Pulsars) instead of the Tanker's own depth,
+          reasoning in its own summary that this was "to avoid premature capture" — a genuine
+          game-feel opinion, but one it made unilaterally instead of flagging, silently undoing the
+          intended difficulty escalation (releasing danger where the Tanker died, not granting a free
+          reset). Caught during review and reverted to the specified behavior. Fixing it immediately
+          exposed a real bug in my own test suite: a test asserting that two split Flippers survive a
+          same-lane rim-split had never actually checked <code>lives</code>, and with the depth fix
+          both Flippers now land exactly at the rim on the player's lane and get captured in the very
+          same tick — an intended consequence (spec.md §3's "dangerous for what it releases," paid
+          off literally), not a bug, but one my original test didn't verify. Split into two tests: an
+          isolated no-life-cost case (different lane) and a dedicated same-lane double-capture case
+          with exact life-count assertions.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>All four diffs reviewed line-for-line against the exact algorithms handed to each
+          delegate. Three were byte-for-byte matches on the first pass; Tanker's had the one
+          depth-deviation above, caught and fixed before accepting. Independently rebuilt after every
+          sub-phase — 68 → 79 → 89 → 101 reducer tests, all green at each step, zero regressions to
+          any prior phase's coverage across the whole chapter. On-device: installed after each
+          sub-phase and confirmed the new enemy actually spawns and renders in its own distinct color
+          alongside the others already on screen (Amber Flipper, CyanDim Spiker, near-white Fuseball,
+          state-colored Pulsar all visible simultaneously in one screenshot at one point). Did not
+          capture a live full Pulsar telegraph cycle or a live Tanker split on-device — both have
+          multi-second timers that lose the race against how fast a stationary, unattended player
+          dies to a Flipper, the same friction noted since Chapter 7 — so those specific sequences
+          rest on their exact-match unit tests instead, the same evidence-substitution call made
+          before when live capture proves impractical.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>The "difficulty-tier-weighted spawner" scope turned out smaller than
+          <code>progress.md</code>'s forward-looking note anticipated, and that's a good thing.</strong>
+          Earlier notes flagged a possible full rewrite consolidating Flipper/Spiker/Fuseball/Pulsar's
+          four independent spawn timers into one shared, weighted spawner. Re-reading Phase 11's actual
+          "Done when" criterion closely — "verify by jumping SkillStep to a high starting level and
+          observing more Fuseball/Pulsar-cargo Tankers" — showed the real, measurable requirement is
+          just Tanker's own cargo weighting, not a rearchitecture of every enemy's spawn cadence. Tanker
+          got its own independent timer, matching the pattern the other three already established, and
+          only its cargo choice is tier-weighted. Lower risk, fully satisfies the actual acceptance
+          criterion, and didn't require touching or re-testing four already-working, already-tested
+          spawn timers.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>All 5 enemy types are spawnable and behave per spec.md §3 — Flipper (Ch6), Spiker,
+              Fuseball, Pulsar, Tanker, each with its own independent spawn timer.</li>
+            <li>Tanker's cargo composition shifts with <code>difficultyTierFor(level)</code> —
+              unit-tested exactly at tiers 0, 1, and 2+; not confirmed via a live high-SkillStep
+              playtest this chapter (would need many minutes of sustained, skilled play to observe
+              enough Tanker spawns/splits at a high enough level to see the shift firsthand).</li>
+            <li>Every enemy type's collision scoring and capture rule is correct and
+              type-specific — <code>scoreFor()</code> and the capture <code>when</code> are both
+              exhaustive over all 5 subtypes, compiler-enforced.</li>
+            <li>All 101 reducer tests pass (59 at the start of this chapter, 42 added across the
+              four sub-phases: 9 + 11 + 10 + 12).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-12">
