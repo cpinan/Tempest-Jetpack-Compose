@@ -3,6 +3,7 @@ package com.example.tempest.presentation.game
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tempest.presentation.uikit.TempestColors
 import com.example.tempest.presentation.uikit.VectorButton
 import com.example.tempest.presentation.uikit.VectorPanel
+import kotlin.random.Random
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
@@ -54,6 +56,8 @@ fun GameScreen(
             when (effect) {
                 is GameEffect.SaveHighScore -> viewModel.highScoreRepository.submitHighScore(effect.score, effect.initials)
                 GameEffect.RequestExitToMenu -> onExitToMenu()
+                GameEffect.ZapperFiredAll -> {} // audio wiring lands in Phase 13
+                GameEffect.ZapperFiredRandom -> {} // audio wiring lands in Phase 13
             }
         }
     }
@@ -106,6 +110,19 @@ fun GameScreen(
             Text("lives: ${state.lives}")
             Text("spikes: ${state.spikes.values.count { it > 0f }}")
             Text("isNewHighScore: ${state.isNewHighScore}")
+            Text("zapperCharges: ${state.zapperCharges}")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(2) { i ->
+                    Box(
+                        Modifier
+                            .size(14.dp)
+                            .background(
+                                color = if (i < state.zapperCharges) TempestColors.Cyan else TempestColors.InkFaint,
+                                shape = CircleShape,
+                            )
+                    )
+                }
+            }
             Button(onClick = { viewModel.onIntent(GameIntent.StartGame(startLevel)) }) {
                 Text("Start")
             }
@@ -133,6 +150,26 @@ fun GameScreen(
             contentAlignment = Alignment.Center,
         ) {
             Text("FIRE")
+        }
+
+        // Zapper button (bottom-left corner) — a single discrete tap, not press-and-hold like FIRE.
+        // randomSeed is generated here, at the impure UI edge, and handed to the pure reducer --
+        // GameReducer never calls Random itself (spec.md §17, same externalize-the-input pattern Tick
+        // already uses for frameTimeNanos instead of calling System.nanoTime() internally).
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(32.dp)
+                .size(72.dp)
+                .background(TempestColors.Magenta, shape = CircleShape)
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        viewModel.onIntent(GameIntent.ZapperPressed(randomSeed = Random.nextInt()))
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("ZAP")
         }
 
         // Game Over overlay — deliberately the LAST child in this Box so it wins hit-testing

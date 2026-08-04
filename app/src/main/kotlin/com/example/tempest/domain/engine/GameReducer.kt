@@ -50,6 +50,7 @@ object GameReducer {
                     warpTimerSec = 0f,
                     highScoreAtStart = intent.highScoreAtStart,
                     isNewHighScore = false,
+                    zapperCharges = 2,
                 ) to emptyList()
             }
 
@@ -118,6 +119,24 @@ object GameReducer {
             is GameIntent.ExitToMenu ->
                 state to listOf(GameEffect.RequestExitToMenu)
 
+            is GameIntent.ZapperPressed -> {
+                if (state.status != GameStatus.Playing) {
+                    state to emptyList()
+                } else when (state.zapperCharges) {
+                    2 -> state.copy(enemies = emptyList(), zapperCharges = 1) to listOf(GameEffect.ZapperFiredAll)
+                    1 -> {
+                        if (state.enemies.isEmpty()) {
+                            state.copy(zapperCharges = 0) to listOf(GameEffect.ZapperFiredRandom)
+                        } else {
+                            val victimIndex = intent.randomSeed.mod(state.enemies.size)
+                            val remainingEnemies = state.enemies.filterIndexed { index, _ -> index != victimIndex }
+                            state.copy(enemies = remainingEnemies, zapperCharges = 0) to listOf(GameEffect.ZapperFiredRandom)
+                        }
+                    }
+                    else -> state to emptyList()
+                }
+            }
+
             is GameIntent.Tick -> {
                 val dtSec = if (state.lastFrameTimeNanos == 0L) {
                     0f  // first-ever tick: no time has actually elapsed, don't apply a huge/bogus jump
@@ -163,6 +182,7 @@ object GameReducer {
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
                                 warpTimerSec = 0f,
+                                zapperCharges = 2,
                                 lastFrameTimeNanos = intent.frameTimeNanos,
                                 frameCount = state.frameCount + 1,
                             ) to emptyList()

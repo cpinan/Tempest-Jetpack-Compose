@@ -940,4 +940,123 @@ class GameReducerTest {
         assertEquals(initial, result)
         assertEquals(listOf(GameEffect.RequestExitToMenu), effects)
     }
+
+    // === Phase 10 Superzapper Tests ===
+
+    @Test
+    fun `ZapperPressed at full charge clears all enemies, decrements to 1 charge, emits ZapperFiredAll`() {
+        val initial = GameState(
+            status = GameStatus.Playing,
+            zapperCharges = 2,
+            enemies = listOf(
+                Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f),
+                Enemy.Flipper(id = 2, lane = 3, depth = 0.2f, flipCooldown = 1f),
+            ),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 0))
+
+        assertEquals(emptyList<Enemy>(), result.enemies)
+        assertEquals(1, result.zapperCharges)
+        assertEquals(listOf(GameEffect.ZapperFiredAll), effects)
+    }
+
+    @Test
+    fun `ZapperPressed at 1 charge kills exactly one enemy chosen deterministically by randomSeed, decrements to 0, emits ZapperFiredRandom`() {
+        val initial = GameState(
+            status = GameStatus.Playing,
+            zapperCharges = 1,
+            enemies = listOf(
+                Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f),
+                Enemy.Flipper(id = 2, lane = 3, depth = 0.2f, flipCooldown = 1f),
+                Enemy.Flipper(id = 3, lane = 7, depth = 0.9f, flipCooldown = 1f),
+            ),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 1))
+
+        assertEquals(2, result.enemies.size)
+        assertEquals(false, result.enemies.any { it.id == 2L })  // seed 1 % 3 enemies -> index 1 -> id 2 removed
+        assertEquals(0, result.zapperCharges)
+        assertEquals(listOf(GameEffect.ZapperFiredRandom), effects)
+    }
+
+    @Test
+    fun `ZapperPressed random-kill selection is safe for a negative randomSeed via Euclidean mod`() {
+        val initial = GameState(
+            status = GameStatus.Playing,
+            zapperCharges = 1,
+            enemies = listOf(
+                Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f),
+                Enemy.Flipper(id = 2, lane = 3, depth = 0.2f, flipCooldown = 1f),
+            ),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = -1))
+
+        assertEquals(1, result.enemies.size)  // exactly one removed, no crash
+    }
+
+    @Test
+    fun `ZapperPressed at 1 charge with no enemies on field still consumes the charge without crashing`() {
+        val initial = GameState(status = GameStatus.Playing, zapperCharges = 1, enemies = emptyList())
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 42))
+
+        assertEquals(emptyList<Enemy>(), result.enemies)
+        assertEquals(0, result.zapperCharges)
+        assertEquals(listOf(GameEffect.ZapperFiredRandom), effects)
+    }
+
+    @Test
+    fun `ZapperPressed at 0 charges is a no-op`() {
+        val initial = GameState(
+            status = GameStatus.Playing,
+            zapperCharges = 0,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 7))
+
+        assertEquals(initial, result)
+        assertEquals(emptyList<GameEffect>(), effects)
+    }
+
+    @Test
+    fun `ZapperPressed while not Playing is a no-op regardless of charges`() {
+        val initial = GameState(
+            status = GameStatus.GameOver,
+            zapperCharges = 2,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 7))
+
+        assertEquals(initial, result)
+        assertEquals(emptyList<GameEffect>(), effects)
+    }
+
+    @Test
+    fun `StartGame resets zapperCharges to 2`() {
+        val initial = GameState(zapperCharges = 0)
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.StartGame(startLevel = 1))
+
+        assertEquals(2, result.zapperCharges)
+    }
+
+    @Test
+    fun `Warp completion resets zapperCharges to 2 even if it was fully drained before warping`() {
+        val initial = GameState(
+            status = GameStatus.Warping,
+            level = 1,
+            warpTimerSec = 0.01f,
+            lastFrameTimeNanos = 1_000_000_000L,
+            zapperCharges = 0,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.zapperCharges)
+    }
 }

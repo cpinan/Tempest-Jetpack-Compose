@@ -16,6 +16,7 @@ sealed interface GameIntent {
     data class Tick(val frameTimeNanos: Long) : GameIntent
     data class SubmitInitials(val initials: String) : GameIntent
     data object ExitToMenu : GameIntent
+    data class ZapperPressed(val randomSeed: Int) : GameIntent
 }
 
 data class GameState(
@@ -41,6 +42,7 @@ data class GameState(
     val warpTimerSec: Float = 0f,
     val highScoreAtStart: Int = 0,
     val isNewHighScore: Boolean = false,
+    val zapperCharges: Int = 2,
 )
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }
@@ -48,4 +50,6 @@ enum class GameStatus { Playing, Paused, Warping, GameOver }
 sealed interface GameEffect {
     data class SaveHighScore(val score: Int, val initials: String) : GameEffect
     data object RequestExitToMenu : GameEffect
+    data object ZapperFiredAll : GameEffect
+    data object ZapperFiredRandom : GameEffect
 }
