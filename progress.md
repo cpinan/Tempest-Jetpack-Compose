@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-03 · **Repo:** git initialized, 6 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 3/17 chapters written
+**Last updated:** 2026-08-03 · **Repo:** git initialized, 7 commits, builds green
+(`./gradlew build` passing) · **Tutorial:** 4/17 chapters written
 
 ---
 
@@ -15,9 +15,10 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 | 0 | Gradle Compose project scaffold: AGP 8.7.2 / Kotlin 2.0.21 / Compose BOM 2024.10.01, minSdk 26 / compileSdk+targetSdk 35, Nav Compose + DataStore + kotlinx-serialization deps wired, 8-package skeleton (`domain`/`data`/`presentation`), vector adaptive launcher icon | Sonnet | `./gradlew build` clean (assembleDebug + assembleRelease + lint + test) |
 | 1 | MVI skeleton: `GameContract` (Intent/State/Effect), pure `GameReducer` (zero `android.*` imports, verified), `GameViewModel` (StateFlow + effect Channel, `onIntent()` sole entry point), throwaway `GameScreen`, 2 passing `GameReducerTest` unit tests | Haiku (delegated) | Reviewed diff against constraints, independently re-ran `./gradlew build` before accepting |
 | 2 | Navigation shell + Atari UI kit: `Route` sealed interface (Splash/Menu/Game), `TempestNavHost` (sole `NavController` owner), custom zoom/fade transitions, `TempestTheme`/`VectorButton`/`VectorPanel`/`BlinkingText` | Sonnet | Installed + driven on emulator (Pixel 8 Pro API 33): Splash auto-advance, Start→Game with `startLevel`, back-stack behavior at both levels, `grep` confirms zero `NavController` leaks outside `presentation/nav/` |
+| 3 | Tube renderer, static: `WebShape` (+ locked `depth` convention doc comment), `LevelFactory.circleWeb(16)`, `TubeRenderer` (Canvas projection + layered-`DrawScope` glow), wired into `GameScreen` as a background layer behind Chapter 1's debug UI | Haiku (delegated) | Reviewed diff, reverted one out-of-scope/unused change (see below), independently rebuilt + installed + screenshotted on-device |
 
 Phase 0/1 tutorial chapters were written *before* implementation and matched the shipped code
-exactly. Phase 2's chapter was written *after*, from the real (and once-corrected) code.
+exactly. Phase 2 and 3's chapters were written *after*, from the real (and once-corrected) code.
 
 **Bug found and fixed during Phase 2's on-device verification:** `GameScreen`'s status/frameCount
 `Text` was invisible (black-on-black) because nothing established `LocalContentColor` — Material3
@@ -26,8 +27,18 @@ their own content color. This existed since Phase 1 and was caught by screenshot
 screen, not by the build/test pass (both stayed green throughout). Fixed by wrapping
 `TempestTheme`'s content in a root `Surface(color = TempestColors.Background)`.
 
-**Current wiring:** `MainActivity` → `TempestTheme { TempestNavHost() }`, real Splash→Menu→Game
-navigation live.
+**Spec correction from that same pass:** `spec.md` originally called for `BlurMaskFilter`/
+`Paint().asFrameworkPaint()` glow. That doesn't resolve against this project's Compose BOM
+(2024.10.01) — real technique, used everywhere since, is layered `DrawScope` strokes (increasing
+width, decreasing alpha). `spec.md` §6.1 corrected accordingly.
+
+**Scope creep caught during Phase 3's review:** the delegated diff added an unused
+`web: WebShape` field to `GameState` in `GameContract.kt` — outside its authorized file list and
+dead code (nothing set or read it; `GameScreen` gets the web straight from
+`LevelFactory.webFor(startLevel)`). Reverted before accepting.
+
+**Current wiring:** `MainActivity` → `TempestTheme { TempestNavHost() }` → Splash→Menu→Game live,
+Game screen renders a static glowing 16-sided web behind the debug HUD.
 
 ---
 
@@ -35,7 +46,6 @@ navigation live.
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 3 | Tube renderer, static: lock `depth` convention, `circleWeb(16)`, Canvas glow | Haiku | |
 | 4 | Player movement: drag → lane snap, wraparound | Haiku | Flagged as the most important feel-check in the project |
 | 5 | Shooting: fire-rate-limited projectiles | Haiku | |
 | 6 | Flipper enemy, collisions, HUD | Haiku | First "actual game" milestone |
@@ -50,11 +60,11 @@ navigation live.
 | 15 | Testing pass: backfill reducer/nav coverage | Haiku | |
 | 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
 
-Tutorial chapters for phases 3–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
+Tutorial chapters for phases 4–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
 gets written for real once its phase is built and reviewed, per the workflow in `delegation_plan.md` §3.
 
 ---
 
 ## Next action
 
-Phase 3 (tube renderer, static), delegated to Haiku, not yet started.
+Phase 4 (player movement — drag-to-lane-snap), delegated to Haiku, not yet started.

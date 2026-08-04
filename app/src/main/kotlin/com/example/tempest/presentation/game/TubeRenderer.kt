@@ -1,0 +1,82 @@
+package com.example.tempest.presentation.game
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.min
+import com.example.tempest.domain.model.WebShape
+import com.example.tempest.presentation.uikit.TempestColors
+
+/**
+ * Static renderer for the Tempest tube web.
+ * Projects normalized vertices (-1f..1f) to screen space and draws lanes with a glowing effect.
+ */
+@Composable
+fun TubeRenderer(
+    web: WebShape,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier) {
+        if (web.vertices.isEmpty()) return@Canvas
+
+        val screenCenter = Offset(size.width / 2f, size.height / 2f)
+        val scale = min(size.width, size.height) / 2f * 0.8f
+
+        // Project vertices from normalized space to screen space
+        val projectedVertices = web.vertices.map { normalizedPoint ->
+            screenCenter + normalizedPoint * scale
+        }
+
+        // Glow effect: layered strokes with decreasing alpha (same technique as VectorButton)
+        val glowPasses = listOf(
+            6f to 0.08f,      // widest, faintest
+            3.5f to 0.16f,    // medium
+            1.5f to 0.35f,    // narrowest, brightest
+        )
+
+        // Draw lane lines (from rim vertex to center)
+        for (vertex in projectedVertices) {
+            glowPasses.forEach { (width, alpha) ->
+                drawLine(
+                    color = TempestColors.Cyan.copy(alpha = alpha),
+                    start = vertex,
+                    end = screenCenter,
+                    strokeWidth = width,
+                )
+            }
+        }
+
+        // Draw the solid outer border if the web is closed, for visual cohesion
+        if (web.closed && projectedVertices.size > 1) {
+            for (i in projectedVertices.indices) {
+                val current = projectedVertices[i]
+                val next = projectedVertices[(i + 1) % projectedVertices.size]
+                glowPasses.forEach { (width, alpha) ->
+                    drawLine(
+                        color = TempestColors.Cyan.copy(alpha = alpha),
+                        start = current,
+                        end = next,
+                        strokeWidth = width,
+                    )
+                }
+            }
+        }
+
+        // Draw the center point with a glow
+        glowPasses.forEach { (width, alpha) ->
+            drawCircle(
+                color = TempestColors.Cyan.copy(alpha = alpha),
+                radius = width / 2f,
+                center = screenCenter,
+            )
+        }
+        // Solid center dot
+        drawCircle(
+            color = TempestColors.Cyan,
+            radius = 2f,
+            center = screenCenter,
+        )
+    }
+}

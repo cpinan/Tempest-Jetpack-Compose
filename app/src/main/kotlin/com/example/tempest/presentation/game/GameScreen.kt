@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.tempest.domain.engine.LevelFactory
 
 @Composable
 fun GameScreen(
@@ -20,11 +21,20 @@ fun GameScreen(
     // and the real SkillStep picker that produces this value lands in Phase 9.
     val state by viewModel.state.collectAsState()
 
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("status: ${state.status}")
-        Text("frameCount: ${state.frameCount}")
-        Button(onClick = { viewModel.onIntent(GameIntent.StartGame) }) {
-            Text("Start")
+    Box(Modifier.fillMaxSize()) {
+        // Tube renderer (background)
+        TubeRenderer(
+            web = LevelFactory.webFor(startLevel),
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Debug UI overlay (foreground)
+        Column(Modifier.padding(24.dp)) {
+            Text("status: ${state.status}")
+            Text("frameCount: ${state.frameCount}")
+            Button(onClick = { viewModel.onIntent(GameIntent.StartGame) }) {
+                Text("Start")
+            }
         }
     }
 }

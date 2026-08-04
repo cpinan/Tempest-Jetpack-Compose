@@ -332,14 +332,14 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:18%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">3 / 17 chapters written</div>
+      <div class="rail-meter"><span style="width:24%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">4 / 17 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
       <a class="nav-item" data-status="done" href="#phase-1"><span class="dot"></span><span><span class="num">01</span>MVI skeleton</span></a>
       <a class="nav-item" data-status="done" href="#phase-2"><span class="dot"></span><span><span class="num">02</span>Navigation shell + UI kit</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
+      <a class="nav-item" data-status="done" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
@@ -993,12 +993,172 @@ fun TempestTheme(content: @Composable () -&gt; Unit) {
 
     <section class="phase" id="phase-3">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 03</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 03</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Tube renderer, static</h2>
         <p class="phase-goal">The Canvas projection math that turns a WebShape into a glowing
           vector tube on screen.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 3.</div></div>
+
+      <div class="content-col">
+        <h3>The web lives in normalized space, not pixels</h3>
+        <p>
+          <code>WebShape</code> stores vertices in a fixed <code>-1f..1f</code> coordinate space —
+          nothing about it knows or cares how big the screen is. That separation matters: level
+          shapes (Chapter 12's job — squares, stars, open lines) are pure geometry data, and the
+          renderer is the only thing that knows about actual pixels. Locked down before any other
+          file depends on it, this file also carries the project's depth convention as a doc
+          comment, since <code>Enemy</code>/<code>Projectile</code> (Chapters 6/5) need to agree on
+          it before they exist:
+        </p>
+
+        <pre><code>package com.example.tempest.domain.model
+
+import androidx.compose.ui.geometry.Offset
+
+/**
+ * Depth convention for the whole project (locked here before Enemy/Projectile exist):
+ * enemies use 0f=center..1f=rim (increasing = climbing toward danger); projectiles use the
+ * inverse, 1f=rim..0f=center (decreasing = traveling toward enemies).
+ */
+data class WebShape(
+    val vertices: List&lt;Offset&gt;,
+    val closed: Boolean,
+) {
+    companion object {
+        val EMPTY = WebShape(emptyList(), true)
+    }
+}</code></pre>
+
+        <p class="dim">
+          <code>androidx.compose.ui.geometry.Offset</code> is a plain Kotlin data class, not an
+          <code>android.*</code> type — using it in <code>domain/</code> doesn't break the
+          "testable without an emulator" rule from Chapter 1.
+        </p>
+
+        <h3>Building a web shape is just trigonometry</h3>
+        <pre><code>package com.example.tempest.domain.engine
+
+object LevelFactory {
+    fun circleWeb(sides: Int): WebShape {
+        val vertices = mutableListOf&lt;Offset&gt;()
+        for (i in 0 until sides) {
+            val angle = 2 * PI * i / sides
+            vertices.add(Offset(cos(angle).toFloat(), sin(angle).toFloat()))
+        }
+        return WebShape(vertices, closed = true)
+    }
+
+    // Placeholder — the real modulo-cycle across many shapes is Chapter 12/8's job.
+    fun webFor(level: Int): WebShape = circleWeb(sides = 16)
+}</code></pre>
+
+        <div class="callout spec-ref">
+          <span class="icon">SPEC §4</span>
+          <span>16 sides here isn't arbitrary — it approximates the classic circular web while
+          staying a real polygon, and it's the shape used for level 1 in <code>spec.md</code> §4's
+          content plan. Additional shapes (square, star, open line...) slot into the same
+          <code>LevelFactory</code> pattern later without touching this function.</span>
+        </div>
+
+        <h3>The projection: normalized space to screen space</h3>
+        <p>
+          One line does all the work — map a <code>-1f..1f</code> point to actual pixels by
+          scaling and offsetting from the screen's center:
+        </p>
+
+        <pre><code>Canvas(modifier) {
+    val screenCenter = Offset(size.width / 2f, size.height / 2f)
+    val scale = min(size.width, size.height) / 2f * 0.8f   // 0.8 leaves a margin
+
+    val projectedVertices = web.vertices.map { normalizedPoint -&gt;
+        screenCenter + normalizedPoint * scale
+    }
+    // ...draw lane lines from each projected vertex to screenCenter,
+    // plus rim-to-rim edges when web.closed, per TubeRenderer.kt
+}</code></pre>
+
+        <p>
+          This is exactly the projection spec.md §8.1 describes for depth too (a point at some
+          enemy <code>depth</code> lerps between its rim vertex and the center) — this chapter
+          only needs the <code>depth = 0</code> (rim) case since there's nothing moving yet, but
+          the same formula carries forward once Chapter 6 adds enemies climbing through it.
+        </p>
+
+        <h3>Glow: the same layered-stroke technique, now on a whole web</h3>
+        <p>
+          Same approach as Chapter 2's <code>VectorButton</code> — 2–3 passes of a decreasing-width,
+          decreasing-alpha stroke — applied to every lane line, the rim edges, and the center
+          point. No new technique to learn, just reused on more geometry:
+        </p>
+
+        <pre><code>val glowPasses = listOf(6f to 0.08f, 3.5f to 0.16f, 1.5f to 0.35f)
+
+for (vertex in projectedVertices) {
+    glowPasses.forEach { (width, alpha) -&gt;
+        drawLine(
+            color = TempestColors.Cyan.copy(alpha = alpha),
+            start = vertex,
+            end = screenCenter,
+            strokeWidth = width,
+        )
+    }
+}</code></pre>
+
+        <h3>Wiring it into the screen without disturbing Chapter 1's debug UI</h3>
+        <p>
+          <code>GameScreen</code> still needs its status/frameCount text and Start button — later
+          chapters keep building on them. The tube renderer becomes a full-screen background layer
+          in a <code>Box</code>, with the existing debug <code>Column</code> stacked on top as a
+          corner overlay:
+        </p>
+
+        <pre><code>Box(Modifier.fillMaxSize()) {
+    TubeRenderer(
+        web = LevelFactory.webFor(startLevel),
+        modifier = Modifier.fillMaxSize(),
+    )
+    Column(Modifier.padding(24.dp)) {
+        Text("status: ${'$'}{state.status}")
+        Text("frameCount: ${'$'}{state.frameCount}")
+        Button(onClick = { viewModel.onIntent(GameIntent.StartGame) }) { Text("Start") }
+    }
+}</code></pre>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>A green build is still not proof the pixels are right.</strong> Same
+          discipline as Chapter 2: this phase was verified by installing the debug APK on a
+          running emulator, tapping through to the Game screen, and actually looking at the
+          screenshot — confirming a 16-sided cyan web with visible glow, rim outline, and center
+          dot, not just a passing <code>./gradlew build</code>.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">SCOPE</span>
+          <span>One thing got caught and reverted during review here: the implementation had also
+          added an unused <code>web: WebShape</code> field to <code>GameState</code> in
+          <code>GameContract.kt</code> — dead code, since the screen reads the web straight from
+          <code>LevelFactory.webFor(startLevel)</code>, not from state. Reverted to keep
+          <code>GameContract.kt</code> exactly as Chapter 1 left it; wiring the web into
+          <code>GameState</code> for real is a later chapter's job, once something (the reducer, on
+          a level-warp) actually needs to change it.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Reaching the Game screen shows a static glowing 16-sided web: rim outline, lane
+              lines converging on a center point, all in cyan with visible glow.</li>
+            <li>Chapter 1's debug UI (status/frameCount/Start) still renders, overlaid in the
+              corner — nothing regressed.</li>
+            <li><code>./gradlew build</code> passes, confirmed with a real on-device screenshot,
+              not just a green terminal.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-4">
