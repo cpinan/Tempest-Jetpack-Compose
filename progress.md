@@ -3,8 +3,10 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `README.md`, `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 38 commits, builds green
-(`./gradlew build` passing, 149 JVM + 8 instrumented tests) · **Tutorial:** 17/17 chapters written
+**Last updated:** 2026-08-04 · **Repo:** published at
+[cpinan/Tempest-Jetpack-Compose](https://github.com/cpinan/Tempest-Jetpack-Compose), MIT, builds
+green (`./gradlew build` passing, 152 JVM + 8 instrumented tests) · **Tutorial:** 17/17 chapters
+written
 
 ---
 
@@ -38,6 +40,8 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `README.md`
 | 15b | Menu navigation, enemy introduction levels, wave indicator, and the first *run* of the instrumented tests. **(a) Hub-and-spoke navigation** (implemented from a published UI-system artifact): `Route` gains 5 argument-free spokes -- HighScores, Settings, HowToPlay, Codex, Credits -- each a leaf pushed from Menu so back always returns to the hub and no `popUpTo` shaping is needed. New shared `ScreenScaffold` (title / scrollable body / BACK) keeps every spoke free of `NavController` per spec §8.2. Codex mirrors `scoreFor()` exactly; Settings deliberately shows read-only notes rather than toggles that would forget themselves. **(b) Pause:** `GameStatus.Paused` had existed since Phase 9a and correctly gated `Tick`, but nothing could produce it -- added `TogglePause` intent, HUD control and overlay; resuming clears `lastFrameTimeNanos` so the first tick back doesn't apply the entire paused duration as one `dt`. **(c) Enemy introduction levels:** spawns gated on the arcade schedule (Flipper 1, Flipper-tanker 3, Spiker 4, Fuseball 11, Pulsar 17), and `cargoFor` re-keyed from difficulty *tier* to *level* so Fuseball-tankers unlock at 33 and Pulsar-tankers at 41; a blocked spawn does not spend the wave budget. **(d) Wave indicator:** HUD progress bar + "N LEFT" readout (enemies still to spawn + enemies alive), answering "how do I know when the level ends"; new `waveTotalThisLevel` gives the bar a denominator that stays correct even when Tanker splits add enemies the budget never counted. **(e) Instrumented tests actually executed** for the first time -- see the verified column, this is the substantive part | **Sonnet** (not delegated) | 139 JVM tests green throughout (4 new pause tests, 3 tier-based cargo tests replaced with level-unlock tests, 1 new gating guard). **The instrumented tests had been written, compiled, and never run** -- running them exposed three real problems, none of which any JVM test could have caught: (1) `GameScreenTest` still asserted the drag-anywhere legend, stale since steering became a joystick; (2) espresso-core 3.6.1 cannot run at all on Android 17 (`NoSuchMethodException: InputManager.getInstance`), killing all 8 tests before any assertion -- bumped to 3.7.0 / test-ext-junit 1.3.0; (3) **this screen can never be idle**, since the game loop is an endless `withFrameNanos` loop, so Compose's auto-advancing clock never idles and every waiting assertion died with `ComposeNotIdleException`. Both test classes now own the clock (`mainClock.autoAdvance = false`) and advance it explicitly, which also makes progress deterministic -- the game-over path is an exact 30s of game time instead of a hopeful timeout. 8/8 instrumented tests now pass on a physical Pixel 10 Pro XL, alongside a hand-driven pass over the hub, the Codex spoke, back navigation and the pause overlay |
 
 | 16 | Reference comparison against the Tempest 2000 disassembly (`mwenge/tempest2k`; the other candidate repo turned out to be a Flippers-only toy and was reported as unusable rather than mined). Caveat carried through every finding: that source is T2K (1994), not the 1981 ROM, so its *behaviour* was adopted and its *tuning numbers* were not. **(a) Enemies shoot back:** new `EnemyBullet` travelling outward (depth increasing -- the opposite sense to the player's `Projectile`, so the two close head-on and either can destroy the other). Constrained as the reference constrains it: one shared fire timer for the whole enemy side rather than per-enemy cooldowns, Flippers/Spikers only, never from the near 38% of the tube, concurrency cap `min(3, level/8)+1`. Deliberate deviation: enemies hold fire until level 3 (reference allows level 1; playing that ended at score 0 in ~6s, and every other threat here is introduced by level). **(b) The warp became playable:** was a dead timer; is now the dive -- full lane control retained (the `Warping` guard on `Drag` was inverted to block only `GameOver`/`Paused`), spikes the sole hazard, struck via an edge-triggered crossing test reading both new and previous depth so it fires exactly once regardless of frame rate. Deleted the old instant spike-on-clear penalty, which took a life with no possible response. `WARP_DURATION_SEC` 1.2s→2.2s. **(c) Enemy behaviour pass:** Flippers climb without deviating and flip only *at the rim*, invulnerable mid-flip (drawn dimmed); Fuseballs ride lane boundaries and are shootable only during the middle 60% of a crossing (drawn faint on a rail, bright mid-crossing); Pulsars climb and take their state from one shared phase clock in `GameState` instead of per-enemy timers, so they flash in unison. Also: one Spiker at a time, enemy speeds scale with tier. One finding needed no work -- spikes already absorbed shots, reported as already-correct rather than quietly claimed | **Sonnet** (not delegated) | 149 JVM + 8 instrumented tests green on a physical Pixel 10 Pro XL. 13 reducer tests encoding previous behaviour were rewritten (9 enemy, 4 warp) -- expectation rewritten, not code repaired, since the behaviour legitimately changed. **The instrumented tests were executed for the first time here** and found three problems no JVM test could: they were already stale (asserted the drag-anywhere legend, dead since the joystick landed); espresso-core 3.6.1 cannot run on Android 17 at all (`NoSuchMethodException: InputManager.getInstance`) so all 8 died before any assertion, fixed by bumping to 3.7.0/1.3.0; and **`GameScreen` can never be idle** (endless `withFrameNanos` loop) so Compose's auto-advancing clock never idles -- both classes now set `mainClock.autoAdvance = false` and advance deliberately, which also made the game-over path an exact 30s of *game* time instead of a flakeable wall-clock timeout. Also fixed a nav test that passed for the wrong reason: it asserted a hardcoded SkillStep level, i.e. leftover DataStore state. A first fix deleting the DataStore file in `@Before` passed once then failed again (DataStore caches in memory and rewrites it); the fix that holds reads the level the Menu displays and asserts Game received *that*. **Difficulty balance is explicitly not claimed as verified** -- the enemy-fire intro level was tuned from one observation of a stationary player dying, not a play session |
+
+| 17 | Controls + opening-difficulty pass, and the first public release. Scoped entirely from play feedback ("it's hard to use the joystick", "let's start the first levels with slow movement for the enemies"). **(a) The joystick had a real frame-rate bug:** `RotaryJoystick`'s loop called `withFrameNanos { }` and *discarded* the frame time, applying a fixed `MAX_DEG_PER_FRAME = 4.5f` per callback. Steering speed was therefore a function of display refresh rate -- 270 deg/sec on a 60Hz panel and **540 deg/sec on the 120Hz Pixel 10 Pro XL this was played on**, roughly 24 lanes per second. Replaced with `MAX_DEG_PER_SEC = 240f` integrated against real `dt` (clamped at 50ms), the same treatment `Tick` has had since Chapter 5. **(b) Anchored deflection:** the stick measured the finger's absolute position in the pad, so touching down near an edge snapped to near-maximum rotation before the finger moved at all. Deflection is now measured from where each gesture *started*, clamped to the pad's middle band so both directions stay reachable -- still a position control (no accumulator drift, which is what the absolute version was introduced to fix), but every touch now starts from a standstill. **(c) Response curve** `scaled * (0.35 + 0.65*scaled)` so small pushes are genuinely slow, applied to the arc/halo drawing too so the readout reports rotation speed rather than raw finger offset; dead zone 0.10→0.08, pad 132→148dp. **(d) Opening speed ramp:** `speedScaleFor` gained `openingSpeedScaleFor(level)` -- level 1 runs the whole cast at 0.55x, ramping linearly to 1.0 at level 9, then the pre-existing +15%/tier scale takes over and the two compose. Movement only; spawn intervals, fire rate and wave size are untouched, so the opening is slower without being emptier. **(e) Codex text corrected** -- it still described pre-Chapter-16 behaviour (Flipper "flips lane to lane", Pulsar "sits still", Fuseball "rolls along the rim") and pre-15b cargo-by-tier; now describes rim-only flips, climbing Pulsars, rail-riding Fuseballs, the by-level intro schedule and enemy fire. **(f) Published:** MIT `LICENSE` (with an explicit trademark note), README rewritten with 4 real screenshots, a hosted tutorial link, a contributing section and a proper Atari credit | **Sonnet** (not delegated) | 152 JVM tests green. 10 existing movement tests failed after the ramp landed -- correctly, since level 1 legitimately moves slower now. Rather than baking `0.55f` into ten assertions, each was pinned to a new `FULL_SPEED_LEVEL` constant so it still asserts the *nominal* per-type speed, and the ramp got 3 dedicated tests of its own (level 1 = 0.55x nominal; monotonic 1 → 5 → 9 reaching exactly nominal; level 17 = nominal x 1.15, proving the opening ramp and the tier scale compose rather than one clobbering the other). Screenshots captured from a real running build on the Pixel 8 Pro API 33 emulator (`$ANDROID_HOME/emulator/emulator` directly -- the `tools/emulator` path is still broken), including a level-35 shot that shows both a non-circle geometry and the second colour set. **The two control changes are not play-verified** -- they were derived from reading the input path, and the frame-rate bug is arithmetic rather than taste, but whether 240 deg/sec and the new curve actually *feel* right needs the same play session everything else here needs |
 
 This completes the 9→13 multi-phase session run: game over/high-score/SkillStep, superzapper, the
 full 5-enemy roster, 7 web shapes with palette recoloring, and audio/haptics all landed in one
@@ -199,7 +203,11 @@ not speculative work). Invisible levels 65-80 are already done.
   (see `TempestNavHostTest.startTapNavigatesToGameWithTheSelectedStartLevel`).
 - **The reference disassembly is Tempest 2000 (1994), not the 1981 ROM.** Treat its behaviour as
   evidence and its constants as suspect.
-- Run both suites before calling anything done: `./gradlew build` (149 JVM tests) **and**
+- **Anything driven by `withFrameNanos` must integrate against real `dt`.** The game loop always
+  did; `RotaryJoystick` did not until Phase 17, and applied a fixed per-frame rotation instead --
+  which silently doubled steering speed on a 120Hz phone. Check any new per-frame code for the same
+  mistake; it is invisible on a 60Hz emulator.
+- Run both suites before calling anything done: `./gradlew build` (152 JVM tests) **and**
   `./gradlew connectedDebugAndroidTest` (8 instrumented, needs a device).
 
 Everything in `app/`, `spec.md`, `development_plan.md`, `delegation_plan.md`, `tutorial.html` and
@@ -209,29 +217,33 @@ this file is committed — `git status` should be clean.
 
 ## Next action — resume here
 
-**State:** all 17 phases done, all 17 tutorial chapters written, 38 commits, working tree clean.
-149 JVM + 8 instrumented tests green on a physical Pixel 10 Pro XL. The app is installed as
-`com.carlospinan.tempest.atari` and runs.
+**State:** all 17 phases plus the Phase 17 controls/difficulty pass done, all 17 tutorial chapters
+written, working tree clean, published publicly at
+[cpinan/Tempest-Jetpack-Compose](https://github.com/cpinan/Tempest-Jetpack-Compose) under MIT.
+152 JVM + 8 instrumented tests green. The app installs as `com.carlospinan.tempest.atari` and runs.
 
 **The next action is a play session, and it needs the user — not a model.** Everything below this
 line is blocked on that, because the remaining decisions are feel questions, and every attempt to
-settle them from a reference or a screenshot this session produced a worse answer than one round of
-"this doesn't feel right" did.
+settle them from a reference or a screenshot produced a worse answer than one round of "this doesn't
+feel right" did.
 
-### Ask about these four specifically
+### Ask about these specifically
 
-Each is a constant chosen by guess, not measurement. File and line given so the next session can
-change one thing at a time:
+Each is a constant chosen by guess, not measurement. The top two are **new in Phase 17 and have
+never been played** — they fixed a genuine frame-rate bug, but the resulting numbers are still
+untested by hand. File and line given so the next session can change one thing at a time:
 
 | Question | Constant | Where |
 |---|---|---|
-| Is it too hard once enemies start shooting? | `ENEMY_FIRE_INTRO_LEVEL = 3`, `ENEMY_FIRE_INTERVAL_SEC = 1.6f`, `ENEMY_BULLET_SPEED = 1.4f` | `GameReducer.kt:61,55`, `GameContract.kt:13` |
-| Do Fuseballs feel unfair? (shootable only mid-crossing — authentic, never played against) | `FUSEBALL_VULNERABLE_FROM/TO = 0.2f/0.8f` | `GameReducer.kt:67-68` |
-| Is 2.2s enough to react during the warp dive? | `WARP_DURATION_SEC = 2.2f` | `GameContract.kt:10` |
-| Does the stick turn at the right rate? | `MAX_DEG_PER_FRAME = 4.5f` | `RotaryJoystick.kt:28` |
+| Does the stick turn at the right rate now? (was frame-rate dependent, and twice this on a 120Hz phone) | `MAX_DEG_PER_SEC = 240f` | `RotaryJoystick.kt` |
+| Is the response curve right — fine near center, fast at full push? | `responseCurve`, `DEAD_ZONE = 0.08f` | `RotaryJoystick.kt` |
+| Are levels 1–8 now too slow, or about right? | `OPENING_SPEED_SCALE = 0.55f`, `FULL_SPEED_LEVEL = 9` | `GameReducer.kt` |
+| Is it too hard once enemies start shooting? | `ENEMY_FIRE_INTRO_LEVEL = 3`, `ENEMY_FIRE_INTERVAL_SEC = 1.6f`, `ENEMY_BULLET_SPEED = 1.4f` | `GameReducer.kt`, `GameContract.kt` |
+| Do Fuseballs feel unfair? (shootable only mid-crossing — authentic, never played against) | `FUSEBALL_VULNERABLE_FROM/TO = 0.2f/0.8f` | `GameReducer.kt` |
+| Is 2.2s enough to react during the warp dive? | `WARP_DURATION_SEC = 2.2f` | `GameContract.kt` |
 
-Also unmeasured: `waveSizeFor(tier) = min(8 + 3*tier, 30)` (`GameReducer.kt:171`) and
-`speedScaleFor` (+15%/tier, capped at tier 4, `GameReducer.kt:72`).
+Also unmeasured: `waveSizeFor(tier) = min(8 + 3*tier, 30)` and the per-tier `+15%` speed scale
+(capped at tier 4), both in `GameReducer.kt`.
 
 ### If the answer is "balance is fine, do something else"
 

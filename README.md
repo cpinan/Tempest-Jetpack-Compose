@@ -1,11 +1,34 @@
 # Tempest — Kotlin / Jetpack Compose
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF.svg)](https://kotlinlang.org)
+[![Jetpack Compose](https://img.shields.io/badge/Compose-BOM%202024.10.01-4285F4.svg)](https://developer.android.com/jetpack/compose)
+[![minSdk](https://img.shields.io/badge/minSdk-26-3DDC84.svg)](https://developer.android.com)
+
 A study rebuild of Atari's **Tempest** (1981) for Android, written in Kotlin with Jetpack Compose.
 The tube, the claw, the flipping enemies and the dive between levels are all drawn as vectors on a
 `Canvas` and driven by a single pure function.
 
-> **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with or
-> endorsed by them. It exists to explore game architecture in Compose, not to be published.
+Open source under the [MIT licence](LICENSE). **📖 [Read the 17-chapter tutorial](#tutorial)** that
+builds this app from an empty project.
+
+> **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with,
+> authorized by or endorsed by them. No original Atari code, ROM data or artwork is included here.
+> See [Credits](#credits).
+
+---
+
+## Screenshots
+
+| Title screen | Level 1 — circle tube |
+|---|---|
+| ![Menu](docs/screenshots/menu.png) | ![Gameplay on level 1](docs/screenshots/gameplay-level-1.png) |
+| Hub-and-spoke menu with the SkillStep start-level picker | The claw (magenta) straddles one wedge; Flippers are amber X's; spikes grow out of the far ring |
+
+| Level 35 — plus tube, second colour set | Enemy codex |
+|---|---|
+| ![Gameplay on level 35](docs/screenshots/gameplay-level-35.png) | ![Enemy codex](docs/screenshots/enemy-codex.png) |
+| All 16 arcade geometries cycle, recolouring every 16 levels | In-game reference that mirrors the reducer's scoring table exactly |
 
 ---
 
@@ -79,8 +102,11 @@ to pseudo-3D — and the 16-shape roster — needed no reducer changes at all.
 ## Build and run
 
 ```bash
+git clone https://github.com/cpinan/Tempest-Jetpack-Compose.git
+cd Tempest-Jetpack-Compose
+
 ./gradlew installDebug          # build + install to a connected device
-./gradlew build                 # compile, lint, and 149 JVM tests
+./gradlew build                 # compile, lint, and 152 JVM tests
 ./gradlew connectedDebugAndroidTest   # 8 instrumented tests (needs a device)
 ```
 
@@ -103,15 +129,35 @@ game progress deterministic instead of a race against wall-clock time.
 
 ---
 
-## Documentation
+## Tutorial
+
+**➡️ [Read it online](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html)** · or open
+[`tutorial.html`](tutorial.html) locally (GitHub shows HTML files as source, so the hosted link is
+the readable one).
+
+A 17-chapter course that builds this app from an empty Android Studio project — each chapter written
+from the real, reviewed code after that phase actually shipped, not from a plan:
+
+| # | Chapter | # | Chapter |
+|---|---|---|---|
+| 00 | Project setup | 09 | Game over, high score, SkillStep |
+| 01 | MVI skeleton — no game yet | 10 | Superzapper (2-charge rule) |
+| 02 | Navigation shell + Atari UI kit | 11 | Full enemy roster |
+| 03 | Tube renderer, static | 12 | Remaining web shapes + recoloring |
+| 04 | Player movement — the spinner feel | 13 | Audio & haptics |
+| 05 | Shooting | 14 | Polish pass |
+| 06 | Flipper enemy, collisions, HUD | 15 | Making it actually look like Tempest |
+| 07 | Spikes (baseline, per-lane) | 16 | The tube shoots back |
+| 08 | Warp transition + second web shape | | |
+
+## Other documentation
 
 | File | What it is |
 |---|---|
-| `tutorial.html` | A 17-chapter course building this app from an empty project, written from the real reviewed code after each phase shipped |
-| `spec.md` | The design spec — rules, scoring, navigation, rendering approach |
-| `development_plan.md` | The 17-phase build order |
-| `progress.md` | Status, what each phase actually cost, and the ranked list of deferred work |
-| `delegation_plan.md` | How phases were split between models, and what got reviewed |
+| [`spec.md`](spec.md) | The design spec — rules, scoring, navigation, rendering approach |
+| [`development_plan.md`](development_plan.md) | The 17-phase build order |
+| [`progress.md`](progress.md) | Status, what each phase actually cost, and the ranked list of deferred work |
+| [`delegation_plan.md`](delegation_plan.md) | How phases were split between models, and what got reviewed |
 
 `progress.md` is the one to read first when picking this up again — it ends with a ranked plan and a
 "notes worth not rediscovering" section.
@@ -122,8 +168,10 @@ game progress deterministic instead of a race against wall-clock time.
 
 Recorded honestly rather than quietly:
 
-- **Difficulty is unbalanced.** No real play session has tuned it. Several constants
-  (`ENEMY_FIRE_INTRO_LEVEL`, wave size, speed ramp) are guesses.
+- **Difficulty is only partly tuned.** Levels 1–8 now run the cast at a deliberately reduced speed
+  that ramps to nominal, and steering is frame-rate independent — both from play feedback. Beyond
+  that, several constants (`ENEMY_FIRE_INTRO_LEVEL`, wave size, the per-tier speed scale) are still
+  guesses rather than measured values.
 - **Two scoring rules are inventions**, not sourced from any reference: the 1000×level clear bonus
   and the extra-life threshold/cap.
 - **Audio is placeholder** — synthesised `ToneGenerator` tones, not real samples.
@@ -134,10 +182,45 @@ Recorded honestly rather than quietly:
 
 ---
 
+## Contributing
+
+Issues and pull requests are welcome — particularly on the one thing that can't be settled by
+reading code: **balance**. If a level felt unfair, say which level and what killed you; the ranked
+list of open questions is at the end of [`progress.md`](progress.md).
+
+If you change gameplay, keep the two rules the codebase runs on: the reducer stays pure, and time
+and randomness stay *inputs* rather than calls. Both suites should be green before a PR:
+
+```bash
+./gradlew build                       # 152 JVM tests
+./gradlew connectedDebugAndroidTest   # 8 instrumented tests
+```
+
+---
+
 ## Credits
 
-In homage to Atari's *Tempest* (1981), designed by **Dave Theurer**.
+### Atari
+
+*Tempest* was created by **Atari, Inc.** and released in **1981**, designed and programmed by
+**Dave Theurer**, with the cabinet's colour vector display built on Atari's Quadrascan hardware.
+Every idea this project is built on — the tube seen from its far end, the claw riding the rim, the
+Flipper, the Fuseball, the Pulsar, the Spiker and its spikes, the superzapper, the SkillStep
+start-level choice, the warp between levels — is theirs.
+
+*Tempest* is a trademark of **Atari Interactive, Inc.** This project is an independent,
+non-commercial reimplementation written from scratch for study. It is **not affiliated with,
+authorized by, endorsed by or sponsored by Atari**, and contains no original Atari code, ROM data,
+artwork or audio. If you want to play the real thing, buy it from Atari.
+
+### Reference
 
 Enemy behaviour was cross-checked against the [`mwenge/tempest2k`](https://github.com/mwenge/tempest2k)
 disassembly — which is *Tempest 2000* (1994), not the 1981 ROM, so its behaviour was treated as
 evidence and its tuning constants were not.
+
+### This implementation
+
+Code and tutorial by **[Carlos Piñán](https://github.com/cpinan)**, written with
+[Claude Code](https://claude.com/claude-code). Released under the [MIT licence](LICENSE) — the
+licence covers this source only, not the trademark above.
