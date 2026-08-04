@@ -58,6 +58,10 @@ data class GameState(
      * could never be cleared. Defaults to 0 (already exhausted) so hand-built GameState fixtures
      * in tests don't need to know about it unless they're specifically testing wave behavior. */
     val waveEnemiesRemaining: Int = 0,
+    /** The wave's size at the start of this level -- the denominator the HUD's progress bar needs.
+     * Kept alongside waveEnemiesRemaining rather than recomputed, so the readout stays correct even
+     * though Tanker splits can add enemies the original budget never counted. */
+    val waveTotalThisLevel: Int = 0,
     val warpTimerSec: Float = 0f,
     val highScoreAtStart: Int = 0,
     val isNewHighScore: Boolean = false,

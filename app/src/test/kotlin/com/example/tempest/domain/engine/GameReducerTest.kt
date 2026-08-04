@@ -1430,6 +1430,7 @@ class GameReducerTest {
         val initial = GameState(
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
+            level = 4,                     // Spikers are introduced on level 4
             enemySpawnTimerSec = 5f,       // Flipper's timer far from firing
             spikerSpawnTimerSec = 0.01f,   // Spiker's timer about to fire
             nextEnemyId = 20L,
@@ -1782,6 +1783,7 @@ class GameReducerTest {
         val initial = GameState(
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
+            level = 17,                    // Pulsars are introduced on level 17
             pulsarSpawnTimerSec = 0.01f,
             nextEnemyId = 30L,
             nextPulsarSpawnLane = 2,
@@ -1935,56 +1937,91 @@ class GameReducerTest {
     }
 
     @Test
-    fun `cargoFor at difficulty tier 0 always returns FLIPPERS regardless of randomSeed`() {
+    fun `A Tanker below level 33 can only ever carry FLIPPERS, whatever the randomSeed`() {
         val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            level = 1,  // tier 0
-            lastFrameTimeNanos = 1_000_000_000L,
-            tankerSpawnTimerSec = 0.01f,
-            nextEnemyId = 5L,
-            waveEnemiesRemaining = 1,
-        )
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 999))
-
-        val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
-        assertEquals(TankerCargo.FLIPPERS, tanker.cargo)
+        listOf(0, 1, 2, 3, 999, -7).forEach { seed ->
+            val initial = GameState(
+                web = web,
+                level = 3,  // tankers exist, but Fuseball/Pulsar cargo is not unlocked yet
+                lastFrameTimeNanos = 1_000_000_000L,
+                tankerSpawnTimerSec = 0.01f,
+                nextEnemyId = 5L,
+                waveEnemiesRemaining = 1,
+            )
+            val (result, _) = GameReducer.reduce(
+                initial,
+                GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = seed),
+            )
+            val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
+            assertEquals(TankerCargo.FLIPPERS, tanker.cargo)
+        }
     }
 
     @Test
-    fun `cargoFor at difficulty tier 1 picks deterministically from the 4-slot weighted pool via (randomSeed plus id) mod 4`() {
+    fun `From level 33 a Tanker's pool unlocks FUSEBALLS but still not PULSARS`() {
         val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            level = 17,  // tier 1: (17-1)/16 = 1
-            lastFrameTimeNanos = 1_000_000_000L,
-            tankerSpawnTimerSec = 0.01f,
-            nextEnemyId = 0L,
-            waveEnemiesRemaining = 1,
-        )
-        // pool = [FLIPPERS, FLIPPERS, FUSEBALLS, PULSARS]; rollValue = randomSeed(2) + id(0) = 2 -> FUSEBALLS
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 2))
+        val cargos = (0 until 6).map { seed ->
+            val initial = GameState(
+                web = web,
+                level = 33,
+                lastFrameTimeNanos = 1_000_000_000L,
+                tankerSpawnTimerSec = 0.01f,
+                nextEnemyId = 0L,
+                waveEnemiesRemaining = 1,
+            )
+            val (result, _) = GameReducer.reduce(
+                initial,
+                GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = seed),
+            )
+            (result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker).cargo
+        }.toSet()
 
-        val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
-        assertEquals(TankerCargo.FUSEBALLS, tanker.cargo)
+        assertTrue("expected FUSEBALLS to be reachable at level 33", TankerCargo.FUSEBALLS in cargos)
+        assertTrue("PULSARS must not appear before level 41", TankerCargo.PULSARS !in cargos)
     }
 
     @Test
-    fun `cargoFor at difficulty tier 2 or higher picks from the 5-slot weighted pool`() {
+    fun `From level 41 a Tanker's pool unlocks PULSARS too`() {
         val web = LevelFactory.circleWeb(sides = 16)
+        val cargos = (0 until 6).map { seed ->
+            val initial = GameState(
+                web = web,
+                level = 41,
+                lastFrameTimeNanos = 1_000_000_000L,
+                tankerSpawnTimerSec = 0.01f,
+                nextEnemyId = 0L,
+                waveEnemiesRemaining = 1,
+            )
+            val (result, _) = GameReducer.reduce(
+                initial,
+                GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = seed),
+            )
+            (result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker).cargo
+        }.toSet()
+
+        assertTrue("expected PULSARS to be reachable at level 41", TankerCargo.PULSARS in cargos)
+    }
+
+    @Test
+    fun `Enemy types do not spawn before their introduction level`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        // Level 1: every non-Flipper timer is about to fire, and none of them may produce anything.
         val initial = GameState(
             web = web,
-            level = 33,  // tier 2: (33-1)/16 = 2
+            level = 1,
             lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,        // keep the Flipper out of it
+            spikerSpawnTimerSec = 0.01f,
+            fuseballSpawnTimerSec = 0.01f,
+            pulsarSpawnTimerSec = 0.01f,
             tankerSpawnTimerSec = 0.01f,
-            nextEnemyId = 0L,
-            waveEnemiesRemaining = 1,
+            waveEnemiesRemaining = 10,
         )
-        // pool = [FLIPPERS, FUSEBALLS, FUSEBALLS, PULSARS, PULSARS]; rollValue = 3 + 0 = 3 -> PULSARS
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 3))
 
-        val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
-        assertEquals(TankerCargo.PULSARS, tanker.cargo)
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(emptyList<Enemy>(), result.enemies)
+        assertEquals(10, result.waveEnemiesRemaining)  // a blocked spawn must not spend the budget
     }
 
     @Test
@@ -1992,7 +2029,7 @@ class GameReducerTest {
         val web = LevelFactory.circleWeb(sides = 16)
         val initial = GameState(
             web = web,
-            level = 1,
+            level = 3,                     // Flipper tankers are introduced on level 3
             lastFrameTimeNanos = 1_000_000_000L,
             enemySpawnTimerSec = 5f,
             spikerSpawnTimerSec = 5f,

@@ -214,6 +214,47 @@ fun GameScreen(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            // Wave progress: how many enemies still stand between the player and the warp. This
+            // is the whole answer to "how do I know when the level ends" -- the wave budget was
+            // already tracked in state, it just had no readout. Enemies still to spawn plus
+            // enemies currently alive = enemies left to destroy.
+            val enemiesLeft = state.waveEnemiesRemaining + state.enemies.size
+            val waveTotal = (state.waveTotalThisLevel).coerceAtLeast(1)
+            val cleared = (waveTotal - enemiesLeft).coerceIn(0, waveTotal)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BasicText(
+                    text = "WAVE",
+                    style = TextStyle(
+                        color = TempestColors.InkFaint,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        letterSpacing = 2.sp,
+                    ),
+                )
+                Box(
+                    Modifier
+                        .width(120.dp)
+                        .height(6.dp)
+                        .background(TempestColors.Line),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(cleared.toFloat() / waveTotal)
+                            .height(6.dp)
+                            .background(TempestColors.Cyan),
+                    )
+                }
+                BasicText(
+                    text = "$enemiesLeft LEFT",
+                    style = TextStyle(
+                        color = if (enemiesLeft == 0) TempestColors.Green else TempestColors.InkDim,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.sp,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             BasicText(
                 text = "(hold the stick to spin)",
                 style = TextStyle(

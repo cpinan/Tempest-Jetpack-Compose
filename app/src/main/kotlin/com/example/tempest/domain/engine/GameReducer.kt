@@ -44,6 +44,15 @@ private const val SUPERZAPPER_RANDOM_KILL_SCORE = 100
 private const val EXTRA_LIFE_SCORE_THRESHOLD = 10_000
 private const val MAX_LIVES = 6
 
+// Arcade introduction levels: the cast arrives gradually rather than all five types from level 1.
+// Gating spawns on these is what makes the opening levels teachable instead of overwhelming.
+private const val TANKER_INTRO_LEVEL = 3            // Flipper tankers
+private const val SPIKER_INTRO_LEVEL = 4
+private const val FUSEBALL_INTRO_LEVEL = 11
+private const val PULSAR_INTRO_LEVEL = 17
+private const val FUSEBALL_TANKER_INTRO_LEVEL = 33
+private const val PULSAR_TANKER_INTRO_LEVEL = 41
+
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
         if (currentLane == playerLane) return currentLane
@@ -96,12 +105,21 @@ object GameReducer {
      * higher tiers draw from a pool increasingly weighted toward FUSEBALLS/PULSARS. rollValue is
      * caller-supplied (tick randomSeed + the new Tanker's id) so this stays a pure, deterministic
      * function of its inputs -- no Random call in here. */
-    private fun cargoFor(tier: Int, rollValue: Int): TankerCargo {
-        if (tier <= 0) return TankerCargo.FLIPPERS
-        val pool = if (tier == 1) {
-            listOf(TankerCargo.FLIPPERS, TankerCargo.FLIPPERS, TankerCargo.FUSEBALLS, TankerCargo.PULSARS)
-        } else {
-            listOf(TankerCargo.FLIPPERS, TankerCargo.FUSEBALLS, TankerCargo.FUSEBALLS, TankerCargo.PULSARS, TankerCargo.PULSARS)
+    /** A Tanker's cargo can only be a type that has actually been introduced: Flipper tankers from
+     * level 3, Fuseball tankers from 33, Pulsar tankers from 41. The pool is weighted toward the
+     * newest unlock so a freshly introduced carrier is actually seen. rollValue is caller-supplied
+     * (tick randomSeed + the new Tanker's id) so this stays pure -- no Random call in here. */
+    private fun cargoFor(level: Int, rollValue: Int): TankerCargo {
+        val pool = buildList {
+            add(TankerCargo.FLIPPERS)
+            if (level >= FUSEBALL_TANKER_INTRO_LEVEL) {
+                add(TankerCargo.FUSEBALLS)
+                add(TankerCargo.FUSEBALLS)
+            }
+            if (level >= PULSAR_TANKER_INTRO_LEVEL) {
+                add(TankerCargo.PULSARS)
+                add(TankerCargo.PULSARS)
+            }
         }
         return pool[rollValue.mod(pool.size)]
     }
@@ -161,6 +179,7 @@ object GameReducer {
                     spikes = (0 until web.vertices.size).associateWith { 0f },
                     enemiesSpawnedThisLevel = 0,
                     waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
+                    waveTotalThisLevel = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
                     warpTimerSec = 0f,
                     highScoreAtStart = intent.highScoreAtStart,
                     isNewHighScore = false,
@@ -334,6 +353,7 @@ object GameReducer {
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
                                 waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
+                                waveTotalThisLevel = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
                                 warpTimerSec = 0f,
                                 zapperCharges = 2,
                                 lastFrameTimeNanos = intent.frameTimeNanos,
@@ -501,7 +521,8 @@ object GameReducer {
                     //     a later sub-phase consolidates all per-type timers into one weighted spawner).
                     var spikerSpawnTimer = state.spikerSpawnTimerSec - dtSec
                     var nextSpikerSpawnLane = state.nextSpikerSpawnLane
-                    if (spikerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
+                    if (spikerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0 &&
+                        state.level >= SPIKER_INTRO_LEVEL) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Spiker(
                             id = nextEnemyId, lane = nextSpikerSpawnLane, depth = 0f, direction = 1,
                         )
@@ -515,7 +536,8 @@ object GameReducer {
                     // 5c. Fuseball spawn -- independent timer, same pattern as 5b.
                     var fuseballSpawnTimer = state.fuseballSpawnTimerSec - dtSec
                     var nextFuseballSpawnLane = state.nextFuseballSpawnLane
-                    if (fuseballSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
+                    if (fuseballSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0 &&
+                        state.level >= FUSEBALL_INTRO_LEVEL) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Fuseball(
                             id = nextEnemyId, lane = nextFuseballSpawnLane, depth = 0f, jumpCooldown = FUSEBALL_JUMP_COOLDOWN_SEC,
                         )
@@ -529,7 +551,8 @@ object GameReducer {
                     // 5d. Pulsar spawn -- independent timer, fixed depth, starts Idle.
                     var pulsarSpawnTimer = state.pulsarSpawnTimerSec - dtSec
                     var nextPulsarSpawnLane = state.nextPulsarSpawnLane
-                    if (pulsarSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
+                    if (pulsarSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0 &&
+                        state.level >= PULSAR_INTRO_LEVEL) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Pulsar(
                             id = nextEnemyId, lane = nextPulsarSpawnLane, depth = PULSAR_SPAWN_DEPTH,
                             pulseState = PulsarPulseState.Idle, pulseTimer = PULSAR_IDLE_SEC,
@@ -544,9 +567,9 @@ object GameReducer {
                     // 5e. Tanker spawn -- independent timer, cargo chosen by difficulty tier.
                     var tankerSpawnTimer = state.tankerSpawnTimerSec - dtSec
                     var nextTankerSpawnLane = state.nextTankerSpawnLane
-                    if (tankerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
-                        val tier = LevelFactory.difficultyTierFor(state.level)
-                        val cargo = cargoFor(tier, intent.randomSeed + nextEnemyId.toInt())
+                    if (tankerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0 &&
+                        state.level >= TANKER_INTRO_LEVEL) {
+                        val cargo = cargoFor(state.level, intent.randomSeed + nextEnemyId.toInt())
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Tanker(
                             id = nextEnemyId, lane = nextTankerSpawnLane, depth = 0f, cargo = cargo,
                         )
