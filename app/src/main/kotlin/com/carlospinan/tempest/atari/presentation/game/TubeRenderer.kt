@@ -20,9 +20,9 @@ import com.carlospinan.tempest.atari.domain.model.WebShape
 import com.carlospinan.tempest.atari.presentation.uikit.TempestColors
 
 /**
- * Pseudo-3D tube projection, matching the arcade's own structure (see `game_references/`).
+ * Pseudo-3D tube projection, matching the arcade's own structure.
  *
- * Two things the reference screenshots make unmistakable, and that this renderer now follows:
+ * Two things the arcade's own rendering makes unmistakable, and that this renderer now follows:
  *
  * 1. **The tube recedes to a small far ring near a vanishing point**, not to a single shared
  *    center point. Lane lines are the tube's *walls*, running far-ring vertex to near-rim vertex.
