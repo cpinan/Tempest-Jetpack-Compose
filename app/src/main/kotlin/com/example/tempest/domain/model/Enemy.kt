@@ -38,4 +38,19 @@ sealed interface Enemy {
         override val depth: Float,
         val jumpCooldown: Float,
     ) : Enemy
+
+    /** Fixed in one lane, never moves (spec.md §3) -- no depth climb, no lane changes, ever, after
+     * spawning. Cycles Idle -> Charging (1s telegraph) -> Discharging (kills anyone in its lane,
+     * not just at its own depth -- "electrifies its lane") -> Idle, forever. Unlike Flipper/
+     * Fuseball, is never removed from the field by discharging on the player -- only normal
+     * projectile collision destroys it. */
+    data class Pulsar(
+        override val id: Long,
+        override val lane: Int,
+        override val depth: Float,
+        val pulseState: PulsarPulseState,
+        val pulseTimer: Float,
+    ) : Enemy
 }
+
+enum class PulsarPulseState { Idle, Charging, Discharging }

@@ -41,6 +41,8 @@ data class GameState(
     val nextSpikerSpawnLane: Int = 0,
     val fuseballSpawnTimerSec: Float = 3f,
     val nextFuseballSpawnLane: Int = 0,
+    val pulsarSpawnTimerSec: Float = 4f,
+    val nextPulsarSpawnLane: Int = 0,
     val spikes: Map<Int, Float> = emptyMap(),
     val enemiesSpawnedThisLevel: Int = 0,
     val warpTimerSec: Float = 0f,

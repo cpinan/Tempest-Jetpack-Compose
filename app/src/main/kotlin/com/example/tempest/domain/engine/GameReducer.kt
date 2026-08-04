@@ -2,6 +2,7 @@ package com.example.tempest.domain.engine
 
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
+import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
@@ -25,6 +26,12 @@ private const val FUSEBALL_SPEED = 0.35f          // depth/sec climb rate
 private const val FUSEBALL_JUMP_COOLDOWN_SEC = 0.8f
 private const val FUSEBALL_SPAWN_INTERVAL_SEC = 4f
 private const val FUSEBALL_SCORE = 50
+private const val PULSAR_SPAWN_DEPTH = 0.6f       // fixed position, never changes after spawn
+private const val PULSAR_IDLE_SEC = 2f
+private const val PULSAR_CHARGE_SEC = 1f          // readable telegraph before discharge
+private const val PULSAR_DISCHARGE_SEC = 0.5f
+private const val PULSAR_SPAWN_INTERVAL_SEC = 5f
+private const val PULSAR_SCORE = 200
 
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
@@ -50,6 +57,7 @@ object GameReducer {
         is Enemy.Flipper -> FLIPPER_SCORE
         is Enemy.Spiker -> SPIKER_SCORE
         is Enemy.Fuseball -> FUSEBALL_SCORE
+        is Enemy.Pulsar -> PULSAR_SCORE
     }
 
     fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> {
@@ -73,6 +81,8 @@ object GameReducer {
                     nextSpikerSpawnLane = 0,
                     fuseballSpawnTimerSec = 3f,
                     nextFuseballSpawnLane = 0,
+                    pulsarSpawnTimerSec = 4f,
+                    nextPulsarSpawnLane = 0,
                     fireCooldownSec = 0f,
                     nextProjectileId = 0L,
                     spikes = (0 until web.vertices.size).associateWith { 0f },
@@ -212,6 +222,8 @@ object GameReducer {
                                 nextSpikerSpawnLane = 0,
                                 fuseballSpawnTimerSec = 3f,
                                 nextFuseballSpawnLane = 0,
+                                pulsarSpawnTimerSec = 4f,
+                                nextPulsarSpawnLane = 0,
                                 fireCooldownSec = 0f,
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
@@ -238,7 +250,11 @@ object GameReducer {
                     //    lane, flipping direction at each end; Fuseball climbs steadily like Flipper but
                     //    independently jumps to an adjacent lane on its own cooldown regardless of depth,
                     //    direction chosen from (tick randomSeed + this enemy's id) so multiple Fuseballs
-                    //    don't all jump the same way (spec.md §3, spec.md §17 determinism requirement).
+                    //    don't all jump the same way; Pulsar never moves, just cycles
+                    //    Idle -> Charging -> Discharging -> Idle, damaging the player exactly once per
+                    //    discharge (at the Charging->Discharging edge, tracked via
+                    //    pulsarDischargeHitsThisTick below -- not every tick spent Discharging).
+                    var pulsarDischargeHitsThisTick = 0
                     val movedEnemies = state.enemies.map { enemy ->
                         when (enemy) {
                             is Enemy.Flipper -> {
@@ -273,6 +289,28 @@ object GameReducer {
                                     newCooldown = FUSEBALL_JUMP_COOLDOWN_SEC
                                 }
                                 enemy.copy(depth = newDepth, lane = newLane, jumpCooldown = newCooldown)
+                            }
+                            is Enemy.Pulsar -> {
+                                var newTimer = enemy.pulseTimer - dtSec
+                                var newState = enemy.pulseState
+                                if (newTimer <= 0f) {
+                                    when (enemy.pulseState) {
+                                        PulsarPulseState.Idle -> {
+                                            newState = PulsarPulseState.Charging
+                                            newTimer = PULSAR_CHARGE_SEC
+                                        }
+                                        PulsarPulseState.Charging -> {
+                                            newState = PulsarPulseState.Discharging
+                                            newTimer = PULSAR_DISCHARGE_SEC
+                                            if (enemy.lane == state.playerLane) pulsarDischargeHitsThisTick += 1
+                                        }
+                                        PulsarPulseState.Discharging -> {
+                                            newState = PulsarPulseState.Idle
+                                            newTimer = PULSAR_IDLE_SEC
+                                        }
+                                    }
+                                }
+                                enemy.copy(pulseState = newState, pulseTimer = newTimer)
                             }
                         }
                     }
@@ -345,6 +383,20 @@ object GameReducer {
                         enemiesSpawnedThisLevel += 1
                     }
 
+                    // 5d. Pulsar spawn -- independent timer, fixed depth, starts Idle.
+                    var pulsarSpawnTimer = state.pulsarSpawnTimerSec - dtSec
+                    var nextPulsarSpawnLane = state.nextPulsarSpawnLane
+                    if (pulsarSpawnTimer <= 0f && laneCount > 0) {
+                        enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Pulsar(
+                            id = nextEnemyId, lane = nextPulsarSpawnLane, depth = PULSAR_SPAWN_DEPTH,
+                            pulseState = PulsarPulseState.Idle, pulseTimer = PULSAR_IDLE_SEC,
+                        )
+                        nextEnemyId += 1
+                        nextPulsarSpawnLane = (nextPulsarSpawnLane + 1).mod(laneCount)
+                        pulsarSpawnTimer = PULSAR_SPAWN_INTERVAL_SEC
+                        enemiesSpawnedThisLevel += 1
+                    }
+
                     // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed,
                     //    +score (type-dependent, see scoreFor()). Each projectile can only destroy one enemy
                     //    (track consumed projectile ids).
@@ -385,14 +437,17 @@ object GameReducer {
 
                     // 8. Capture: Flipper captures on an exact-lane rim contact; Fuseball is "unsafe to
                     //    be near even off your exact lane" (spec.md §3), so its capture radius is wider
-                    //    -- rim contact within 1 lane, not just an exact match; Spiker never captures.
-                    var lives = state.lives
+                    //    -- rim contact within 1 lane, not just an exact match; Spiker never captures;
+                    //    Pulsar's discharge damage was already tallied above (pulsarDischargeHitsThisTick)
+                    //    and is folded into `lives` here, but Pulsar itself is never removed by it.
+                    var lives = state.lives - pulsarDischargeHitsThisTick
                     val enemiesAfterCapture = survivingEnemies.filter { enemy ->
                         val captured = when (enemy) {
                             is Enemy.Flipper -> enemy.depth >= 1f && enemy.lane == state.playerLane
                             is Enemy.Spiker -> false
                             is Enemy.Fuseball -> enemy.depth >= 1f &&
                                 laneDistance(enemy.lane, state.playerLane, laneCount, state.web.closed) <= 1
+                            is Enemy.Pulsar -> false
                         }
                         if (captured) lives -= 1
                         !captured
@@ -439,6 +494,8 @@ object GameReducer {
                         nextSpikerSpawnLane = nextSpikerSpawnLane,
                         fuseballSpawnTimerSec = fuseballSpawnTimer,
                         nextFuseballSpawnLane = nextFuseballSpawnLane,
+                        pulsarSpawnTimerSec = pulsarSpawnTimer,
+                        nextPulsarSpawnLane = nextPulsarSpawnLane,
                         score = finalScore,
                         lives = finalLives,
                         status = finalStatus,

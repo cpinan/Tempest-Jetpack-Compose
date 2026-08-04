@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.min
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
+import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.uikit.TempestColors
 
@@ -136,6 +137,11 @@ fun TubeRenderer(
                     is Enemy.Flipper -> TempestColors.Amber
                     is Enemy.Spiker -> TempestColors.CyanDim
                     is Enemy.Fuseball -> TempestColors.Ink
+                    is Enemy.Pulsar -> when (enemy.pulseState) {
+                        PulsarPulseState.Idle -> TempestColors.InkDim
+                        PulsarPulseState.Charging -> TempestColors.Amber
+                        PulsarPulseState.Discharging -> TempestColors.Cyan
+                    }
                 }
                 drawCircle(
                     color = color,

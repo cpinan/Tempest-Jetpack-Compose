@@ -3,6 +3,7 @@ package com.example.tempest.domain.engine
 import androidx.compose.ui.geometry.Offset
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
+import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
@@ -1399,5 +1400,175 @@ class GameReducerTest {
         assertEquals(0, result.enemies.size)
         assertEquals(0, result.projectiles.size)
         assertEquals(150, result.score)  // 100 + 50
+    }
+
+    // === Phase 11 Pulsar Tests ===
+
+    @Test
+    fun `A Pulsar's pulseTimer ticks down while Idle and does not change state until it reaches zero`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val dtSec = 0.016666667f
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 2f)),
+        )
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val pulsar = result.enemies[0] as Enemy.Pulsar
+        assertEquals(PulsarPulseState.Idle, pulsar.pulseState)
+        assertEquals(2f - dtSec, pulsar.pulseTimer, 0.001f)
+    }
+
+    @Test
+    fun `A Pulsar transitions Idle to Charging when its timer reaches zero, resetting to PULSAR_CHARGE_SEC`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 0.01f)),
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        val pulsar = result.enemies[0] as Enemy.Pulsar
+        assertEquals(PulsarPulseState.Charging, pulsar.pulseState)
+        assertEquals(1f, pulsar.pulseTimer, 0.001f)
+    }
+
+    @Test
+    fun `A Pulsar transitions Charging to Discharging when its timer reaches zero, resetting to PULSAR_DISCHARGE_SEC`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 9,  // different lane -- isolate the state transition from the life-cost test below
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Charging, pulseTimer = 0.01f)),
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        val pulsar = result.enemies[0] as Enemy.Pulsar
+        assertEquals(PulsarPulseState.Discharging, pulsar.pulseState)
+        assertEquals(0.5f, pulsar.pulseTimer, 0.001f)
+    }
+
+    @Test
+    fun `A Pulsar transitions Discharging to Idle when its timer reaches zero, resetting to PULSAR_IDLE_SEC`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Discharging, pulseTimer = 0.01f)),
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        val pulsar = result.enemies[0] as Enemy.Pulsar
+        assertEquals(PulsarPulseState.Idle, pulsar.pulseState)
+        assertEquals(2f, pulsar.pulseTimer, 0.001f)
+    }
+
+    @Test
+    fun `A Pulsar discharging while the player is in its lane costs exactly one life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 5, depth = 0.6f, pulseState = PulsarPulseState.Charging, pulseTimer = 0.01f)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.lives)
+        val pulsar = result.enemies[0] as Enemy.Pulsar
+        assertEquals(PulsarPulseState.Discharging, pulsar.pulseState)
+    }
+
+    @Test
+    fun `A Pulsar discharging while the player is NOT in its lane costs no life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 9,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 5, depth = 0.6f, pulseState = PulsarPulseState.Charging, pulseTimer = 0.01f)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(3, result.lives)
+    }
+
+    @Test
+    fun `A Pulsar is NOT removed from the field after discharging on the player, unlike Flipper or Fuseball capture`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 5, depth = 0.6f, pulseState = PulsarPulseState.Charging, pulseTimer = 0.01f)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.size)  // still on the field
+    }
+
+    @Test
+    fun `Remaining in a Discharging Pulsar's lane across multiple ticks costs only the one life from the transition, not repeated damage`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val afterTransition = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 5, depth = 0.6f, pulseState = PulsarPulseState.Discharging, pulseTimer = 0.4f)),
+            lives = 3,
+        )
+        // Still Discharging (timer 0.4f is well above one tick's dt) -- no new state transition this tick
+        val (result, _) = GameReducer.reduce(afterTransition, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(PulsarPulseState.Discharging, (result.enemies[0] as Enemy.Pulsar).pulseState)
+        assertEquals(3, result.lives)  // no life lost -- damage only applies at the Charging->Discharging edge
+    }
+
+    @Test
+    fun `Destroying a Pulsar via collision awards 200 points`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 3, depth = 0.5f, pulseState = PulsarPulseState.Idle, pulseTimer = 2f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+            score = 100,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.enemies.size)
+        assertEquals(300, result.score)  // 100 + 200
+    }
+
+    @Test
+    fun `A Pulsar spawns after pulsarSpawnTimerSec counts down to zero, fixed at its spawn depth, starting Idle`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            pulsarSpawnTimerSec = 0.01f,
+            nextEnemyId = 30L,
+            nextPulsarSpawnLane = 2,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 0,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.size)
+        val pulsar = result.enemies[0] as Enemy.Pulsar
+        assertEquals(30L, pulsar.id)
+        assertEquals(2, pulsar.lane)
+        assertEquals(0.6f, pulsar.depth, 0.001f)
+        assertEquals(PulsarPulseState.Idle, pulsar.pulseState)
+        assertEquals(3, result.nextPulsarSpawnLane)
+        assertEquals(31L, result.nextEnemyId)
+        assertEquals(1, result.enemiesSpawnedThisLevel)
     }
 }
