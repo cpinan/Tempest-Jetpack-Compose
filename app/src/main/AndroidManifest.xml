@@ -10,9 +10,26 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Tempest">
+        <!--
+            Portrait only. The tube is drawn around a vertical vanishing point with the HUD above it
+            and the controls below; landscape leaves the playfield squeezed between them and pushes
+            the menu's lower entries off screen entirely (seen on a Razr 50 Ultra's 2640x1080 inner
+            display).
+
+            configChanges keeps the Activity alive through a fold/unfold or a keyboard attach
+            instead of recreating it. A recreation mid-run would restart the game loop and lose the
+            in-flight GameState, which is not persisted anywhere.
+
+            Note for a future targetSdk bump: from API 36, Android ignores orientation restrictions
+            on large screens (sw >= 600dp). This app targets 35, so the lock still applies; when
+            that changes, the layouts have to genuinely handle landscape rather than assume this
+            line does the work.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:theme="@style/Theme.Tempest">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

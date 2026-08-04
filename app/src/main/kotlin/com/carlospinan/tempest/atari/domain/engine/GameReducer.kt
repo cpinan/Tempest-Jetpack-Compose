@@ -886,15 +886,14 @@ object GameReducer {
                     // 9. Warp trigger: once the level's whole enemy wave has both spawned AND been
                     //    cleared (waveEnemiesRemaining <= 0, not just "nothing on screen right
                     //    now" -- that guard alone would trigger between spawns even mid-level,
-                    //    Phase 14 fix), begin the warp. Spike-on-warp check (spec.md §12 step 3): if
-                    //    the player's current lane's spike is lethal at the exact moment warp
-                    //    triggers, apply the same one-life penalty as a lethal Drag transition
-                    //    (GameOver takes precedence over Warping if this brings lives to 0). The
-                    //    level still warps in the surviving-lives case -- our simplified
-                    //    single-timer model has no separate "retry", the life cost IS the retry
-                    //    cost. Clearing the field plays LevelClear; the Warp sound itself plays
-                    //    later, when the warp actually completes (see the GameStatus.Warping
-                    //    branch above).
+                    //    Phase 14 fix), begin the warp.
+                    //
+                    //    There is deliberately NO instant spike penalty here. It existed until
+                    //    Chapter 16 and took a life the moment the field cleared, with nothing the
+                    //    player could do about it. Spikes are now resolved during the dive itself
+                    //    (see the Warping branch), where steering off one is the skill being asked
+                    //    for. Clearing the field plays LevelClear; the Warp sound plays later, when
+                    //    the warp actually completes.
                     var finalStatus = newStatus
                     var finalLives = lives
                     var warpTimer = 0f

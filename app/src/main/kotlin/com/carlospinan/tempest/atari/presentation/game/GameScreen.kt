@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -88,13 +89,34 @@ fun GameScreen(
     // stick at full deflection, so it is integrated in the game loop rather than stepped per key
     // event -- key auto-repeat rates vary by device and would otherwise set the turn speed.
     var padDirection by remember { mutableFloatStateOf(0f) }
+    // Tracked separately from the reducer's own isFiring so that releasing a *stuck* gamepad button
+    // can never cancel a fire the on-screen FIRE button is still holding.
+    var gamepadFiring by remember { mutableStateOf(false) }
     val gamepadFocus = remember { FocusRequester() }
 
+    // Held physical input can get stranded. If focus moves mid-press -- a notification, a fold, or
+    // the initials field grabbing focus the instant the player dies -- the matching key-up is
+    // delivered somewhere else and never reaches this handler. A stuck direction then spins the
+    // claw forever, and a stuck fire button never stops shooting, both of which survive into the
+    // next run because nothing else clears them.
+    fun releaseHeldGamepadInput() {
+        padDirection = 0f
+        if (gamepadFiring) {
+            gamepadFiring = false
+            viewModel.onIntent(GameIntent.FireUp)
+        }
+    }
+
     LaunchedEffect(startLevel) {
-        fx.clear()
         val highScoreAtStart = viewModel.highScoreRepository.highScore.first()
         viewModel.onIntent(GameIntent.StartGame(startLevel, highScoreAtStart = highScoreAtStart))
     }
+
+    // Debris is positioned by lane index, and a warp swaps in a web where that index means a
+    // different place -- and sometimes doesn't exist at all, since lane counts differ between
+    // shapes. Clearing on every level change keeps a kill from the old tube from reappearing
+    // somewhere arbitrary in the new one. Also covers the start of a run.
+    LaunchedEffect(state.level) { fx.clear() }
 
     // Effect collection: SaveHighScore persists via the repository, RequestExitToMenu hands off
     // to the nav host's callback -- GameScreen never touches NavController directly (spec.md §8.2).
@@ -142,8 +164,13 @@ fun GameScreen(
                     ((frameTimeNanos - lastFxNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 }
                 lastFxNanos = frameTimeNanos
-                fxElapsedSec += dtSec
-                fx.advance(dtSec)
+                // Pause freezes the decorations too. Advancing them here would let a burst decay
+                // and a shake finish behind the pause overlay, so the player resumes to a screen
+                // that silently changed while it was supposed to be stopped.
+                if (state.status != GameStatus.Paused) {
+                    fxElapsedSec += dtSec
+                    fx.advance(dtSec)
+                }
                 if (padDirection != 0f && dtSec > 0f) {
                     viewModel.onIntent(GameIntent.Drag(padDirection * MAX_DEG_PER_SEC * dtSec))
                 }
@@ -169,6 +196,7 @@ fun GameScreen(
         Modifier
             .fillMaxSize()
             .focusRequester(gamepadFocus)
+            .onFocusChanged { if (!it.isFocused) releaseHeldGamepadInput() }
             .focusable()
             .onKeyEvent { event ->
                 val pressed = event.type == KeyEventType.KeyDown
@@ -183,6 +211,7 @@ fun GameScreen(
                     }
                     Key.ButtonA, Key.Spacebar, Key.DirectionCenter -> {
                         // Press-and-hold, exactly like the on-screen FIRE button.
+                        gamepadFiring = pressed
                         viewModel.onIntent(if (pressed) GameIntent.FireDown else GameIntent.FireUp)
                         true
                     }

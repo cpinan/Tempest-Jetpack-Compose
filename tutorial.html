@@ -333,7 +333,7 @@
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
       <div class="rail-meter"><span style="width:47%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">19 / 19 chapters written</div>
+      <div class="rail-count" style="margin-bottom:14px;">20 / 20 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -355,6 +355,7 @@
       <a class="nav-item" data-status="done" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>The tube shoots back</span></a>
       <a class="nav-item" data-status="done" href="#phase-17"><span class="dot"></span><span><span class="num">17</span>The control bug you can't see</span></a>
       <a class="nav-item" data-status="done" href="#phase-18"><span class="dot"></span><span><span class="num">18</span>Making it feel like something</span></a>
+      <a class="nav-item" data-status="done" href="#phase-19"><span class="dot"></span><span><span class="num">19</span>One unfamiliar phone</span></a>
     </div>
 
     <div class="sidebar-foot">
@@ -605,7 +606,7 @@ import com.carlospinan.tempest.atari.presentation.game.GameState
 import com.carlospinan.tempest.atari.presentation.game.GameStatus
 
 object GameReducer {
-    fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> =
+    fun reduce(state: GameState, intent: GameIntent): Pair&lt;GameState, List&lt;GameEffect&gt;&gt; =
         when (intent) {
             is GameIntent.StartGame ->
                 state.copy(status = GameStatus.Playing) to emptyList()
@@ -3741,6 +3742,186 @@ Key.ButtonStart, Key.P    -&gt; { if (pressed) onIntent(TogglePause); true }</co
             <li>API 31+ gets a real blur; older devices are unchanged and still look right.</li>
             <li>Levels past 99 generate shapes that are a pure function of the level number.</li>
             <li>A gamepad plays the game through exactly the same intents as the touchscreen.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="phase" id="phase-19">
+      <div class="phase-head">
+        <div class="phase-eyebrow">
+          <span>Chapter 19</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>One unfamiliar phone</h2>
+        <p class="phase-goal">Nineteen phases on Pixels and emulators. Ten minutes on a Motorola
+          foldable found four real bugs — and none of them needed a new feature to exist.</p>
+      </div>
+
+      <div class="content-col">
+        <h3>The cheapest test in the project</h3>
+        <p>
+          Every phase up to here was verified on Pixel hardware or a Pixel emulator. The first
+          install on a <strong>Motorola Razr 50 Ultra</strong> — Android 16, a 165Hz panel, and a
+          2640×1080 inner display — surfaced four genuine bugs almost immediately. Different aspect
+          ratio, different OEM skin, different default system theme. Not one of them was exotic.
+        </p>
+
+        <h3>1. The menu had entries you could not reach</h3>
+        <p>
+          On a landscape-shaped viewport, <code>SETTINGS</code> and <code>CREDITS</code> were simply
+          off the bottom of the screen. Not clipped-but-scrollable — <em>unreachable</em>, because
+          the hub centred a fixed-height <code>Column</code> in whatever space existed and had no
+          scroll at all.
+        </p>
+        <p class="dim">
+          The instructive part is that every *spoke* screen had scrolled correctly since Chapter 15b,
+          because they all go through one shared <code>ScreenScaffold</code>. The hub was the single
+          screen that didn't use it, so it was the single screen that missed the fix. A shared
+          component is only protective for the screens that actually use it — and a large
+          accessibility font scale reproduces this same bug on an ordinary portrait phone.
+        </p>
+        <p>
+          Adding the scroll then exposed something that had been latent since Chapter 9:
+        </p>
+        <pre><code>// before -- fires on ANY drag direction, then uses only the x component
+detectDragGestures { change, dragAmount -&gt;
+    dragAccumulatorDeg += -dragAmount.x * 0.5f
+
+// after -- the gesture is horizontal, so say so
+detectHorizontalDragGestures { change, dragAmount -&gt;
+    dragAccumulatorDeg += -dragAmount * 0.5f</code></pre>
+        <p>
+          Reading only <code>.x</code> from an any-direction detector was harmless for ten chapters
+          because nothing else on that screen wanted vertical drags. The moment a scroll shared the
+          subtree, the two would have fought over every gesture. <strong>A handler that ignores half
+          its input is a conflict waiting for a second consumer.</strong>
+        </p>
+
+        <h3>2. Invisible system bars, on half of all phones</h3>
+        <p>
+          <code>MainActivity</code> called <code>enableEdgeToEdge()</code> with no arguments. That
+          defaults to <code>SystemBarStyle.auto</code>, which chooses status- and navigation-bar icon
+          colour from <em>the system's</em> light/dark setting.
+        </p>
+        <p>
+          This app is deliberately single-theme dark — <code>TempestTheme</code> says so, there is no
+          <code>values-night</code>, and the window background is black no matter what the system is
+          doing. So on any phone in light mode, Android helpfully picked <em>dark</em> icons and drew
+          them on black.
+        </p>
+        <pre><code>enableEdgeToEdge(
+    statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+    navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+)</code></pre>
+        <p class="dim">
+          <code>auto</code> is right for an app that follows the system theme, and wrong for one that
+          commits to a look. It had been wrong here since Chapter 0 and never showed up, because
+          every device it had ever run on happened to be in dark mode.
+        </p>
+
+        <h3>3. Portrait, and surviving a fold</h3>
+        <p>
+          The tube is drawn around a vertical vanishing point with the HUD above and the controls
+          below. Landscape squeezes the playfield to nothing. The lock itself is one attribute; the
+          interesting attribute is the other one:
+        </p>
+        <pre><code>android:screenOrientation="portrait"
+android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"</code></pre>
+        <p>
+          Folding and unfolding changes <code>screenLayout</code> and <code>smallestScreenSize</code>.
+          Without declaring those, Android recreates the Activity — which restarts the game loop and
+          throws away the in-flight <code>GameState</code>, since it is persisted nowhere. Closing a
+          foldable mid-run would have silently ended the run.
+        </p>
+        <p class="dim">
+          Note left in the manifest for whoever bumps <code>targetSdk</code>: from API 36 Android
+          ignores orientation locks on large screens. This targets 35, so the lock holds — but that
+          line is a deadline, not a solution.
+        </p>
+
+        <h3>4. Held keys that never come up</h3>
+        <p>
+          Chapter 18's gamepad support assumed every key-down is followed by a key-up. Focus makes
+          that false: a notification, a fold, or the initials field grabbing focus the instant the
+          player dies all move focus mid-press, and the key-up is delivered somewhere else.
+        </p>
+        <p>
+          The claw then spins forever, or the fire button stays held — <em>into the next run</em>,
+          because nothing else clears it.
+        </p>
+        <pre><code>fun releaseHeldGamepadInput() {
+    padDirection = 0f
+    if (gamepadFiring) {           // tracked separately from the reducer's own isFiring
+        gamepadFiring = false
+        viewModel.onIntent(GameIntent.FireUp)
+    }
+}
+// …
+.onFocusChanged { if (!it.isFocused) releaseHeldGamepadInput() }
+.focusable()</code></pre>
+        <p class="dim">
+          <code>gamepadFiring</code> is tracked separately on purpose. Releasing a stuck pad button
+          must never send a <code>FireUp</code> that cancels a fire the on-screen FIRE button is
+          still holding — the two input devices share intents, but they must not share a *release*.
+        </p>
+
+        <h3>Prose rots, and it rots silently</h3>
+        <p>
+          Chapter 17 caught the Enemy Codex describing pre-Chapter-16 enemy behaviour. This pass
+          caught the same failure one screen over. <code>HOW TO PLAY</code> told players:
+        </p>
+        <pre><code>"Watch the lane you're standing on as it warps: a fully grown spike there costs a life."</code></pre>
+        <p>
+          That penalty was <strong>deleted in Chapter 16</strong> precisely because it took a life
+          with no possible response, and replaced with a steerable dive. Worse, the reducer's own
+          step-9 comment still described the deleted behaviour, directly above code that said the
+          opposite:
+        </p>
+        <pre><code>// No instant spike check here any more: a lethal spike on the player's lane
+// is resolved during the dive itself (see the Warping branch), where the
+// player still has the chance to steer off it.</code></pre>
+        <p class="dim">
+          Neither the comment nor the help screen failed a test, because prose isn't compiled. The
+          rule that keeps falling out of this project: <strong>whenever behaviour changes, grep for
+          the text that describes it</strong> — help screens, codex entries and the comment block
+          directly above the code you just edited.
+        </p>
+
+        <h3>One suspicion that turned out to be nothing</h3>
+        <p>
+          Several screens each construct their own <code>HighScoreDataStoreImpl</code>, which is the
+          classic setup for <em>"There are multiple DataStores active for the same file"</em> — a
+          crash, not a warning. Worth checking, and it was checked:
+        </p>
+        <pre><code>private val Context.dataStore by preferencesDataStore(name = "tempest_prefs")</code></pre>
+        <p class="dim">
+          The property-delegate form is a per-<code>Context</code> singleton, so every repository
+          instance resolves to the same store. No bug. Recorded here because "I suspected it and
+          verified it was fine" is a real result, and reporting it as a fixed bug would have been a
+          fabrication.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>162 JVM and 8 instrumented tests green. The instrumented suite was re-run
+          specifically because <code>MenuScreen</code>'s structure changed and a navigation test
+          reads its text — it passed, so the restructure preserved the contract. Run on the emulator
+          rather than the phone, as no further installs to the device had been asked for.
+          <strong>None of these six fixes is play-verified</strong>: they are compile- and
+          test-verified only, and the portrait lock, the light-mode system bars and the stuck-key
+          release each need a real device to confirm.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>The app is portrait-only and survives a fold without restarting the run.</li>
+            <li>Every menu entry is reachable on a short viewport and at a large font scale.</li>
+            <li>System bar icons are legible whatever the system theme is set to.</li>
+            <li>Losing focus mid-press cannot leave a direction or the fire button held.</li>
+            <li>Decorative effects are cleared on a level change and frozen while paused.</li>
+            <li>No help text describes behaviour the code no longer has.</li>
           </ul>
         </div>
       </div>

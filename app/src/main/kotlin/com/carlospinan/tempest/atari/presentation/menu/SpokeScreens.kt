@@ -90,9 +90,22 @@ fun HowToPlayScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         ScreenLabel("CLEARING A LEVEL")
         ScreenBody(
-            "Each level releases a finite wave of enemies. Destroy every one of them and the tube " +
-                "warps you to the next shape. Watch the lane you're standing on as it warps: a " +
-                "fully grown spike there costs a life."
+            "Each level releases a finite wave of enemies -- the bar at the top counts down what " +
+                "is left to spawn and still alive. Destroy every one and the tube warps you to the " +
+                "next shape."
+        )
+        Spacer(Modifier.height(8.dp))
+        ScreenLabel("THE WARP IS PLAYED, NOT WATCHED")
+        ScreenBody(
+            "You keep full steering while you dive down the tube. Spikes left behind by Spikers " +
+                "are the only thing that can kill you on the way, so pick a clear lane and hold it."
+        )
+        Spacer(Modifier.height(8.dp))
+        ScreenLabel("THEY SHOOT BACK")
+        ScreenBody(
+            "From level 3 the enemy side returns fire. Their shots travel out of the tube toward " +
+                "you and can be shot down by yours, so an incoming shot is something to answer as " +
+                "well as dodge."
         )
         Spacer(Modifier.height(8.dp))
         ScreenLabel("STAYING ALIVE")
@@ -100,6 +113,12 @@ fun HowToPlayScreen(onBack: () -> Unit) {
             "Closed tubes (circle, square, star) let you orbit forever, so keep moving and sweep " +
                 "fire around the rim. Open fields (V, U, flat line, W) have hard ends -- enemies " +
                 "can pin you against a border, so never get cornered there."
+        )
+        Spacer(Modifier.height(8.dp))
+        ScreenLabel("CONTROLLER")
+        ScreenBody(
+            "A connected gamepad or keyboard works too: D-pad steers, A or space fires, B or X " +
+                "zaps, Start pauses. Analog sticks are not read yet."
         )
     }
 }
@@ -166,7 +185,7 @@ private fun CodexEntry(name: String, color: Color, score: Int, behaviour: String
 fun SettingsScreen(onBack: () -> Unit) {
     ScreenScaffold(title = "SETTINGS", onBack = onBack) {
         ScreenLabel("CONTROL")
-        ScreenBody("Steering is the spinner-style stick. Sensitivity, dead zone and a left-handed layout are the next things to land here.")
+        ScreenBody("Steering is the spinner-style stick, or a gamepad D-pad. Sensitivity, dead zone and a left-handed layout are the next things to land here.")
         Spacer(Modifier.height(10.dp))
         ScreenLabel("AUDIO & HAPTICS")
         ScreenBody("Sound is placeholder tone synthesis (ToneGenerator) until real samples exist; haptics fire on capture, death and zapper use.")
@@ -185,6 +204,13 @@ fun CreditsScreen(onBack: () -> Unit) {
     ScreenScaffold(title = "CREDITS", onBack = onBack) {
         ScreenBody("In homage to Atari's TEMPEST (1981), designed by Dave Theurer.")
         Spacer(Modifier.height(10.dp))
+        ScreenLabel("NOT AN ATARI PRODUCT")
+        ScreenBody(
+            "TEMPEST is a trademark of Atari Interactive, Inc. This is an independent, " +
+                "non-commercial study reimplementation, not affiliated with or endorsed by Atari, " +
+                "and contains no original Atari code, ROM data, artwork or audio."
+        )
+        Spacer(Modifier.height(10.dp))
         ScreenLabel("THIS BUILD")
         ScreenBody(
             "Kotlin and Jetpack Compose. MVI with a pure reducer: all game rules live in one " +
@@ -193,6 +219,13 @@ fun CreditsScreen(onBack: () -> Unit) {
         )
         Spacer(Modifier.height(10.dp))
         ScreenLabel("SHAPES")
-        ScreenBody("All sixteen arcade geometries: circle, square, plus, bow-tie, cross, triangle, clover, V, steps, U, flat line, heart, star, W, fan and figure-8.")
+        ScreenBody(
+            "All sixteen arcade geometries: circle, square, plus, bow-tie, cross, triangle, " +
+                "clover, V, steps, U, flat line, heart, star, W, fan and figure-8. Past level 99 " +
+                "the tube is generated from the level number, so it never repeats and never runs out."
+        )
+        Spacer(Modifier.height(10.dp))
+        ScreenLabel("SOURCE")
+        ScreenBody("Open source under the MIT licence, with a written tutorial covering every phase of the build: github.com/cpinan/Tempest-Jetpack-Compose")
     }
 }

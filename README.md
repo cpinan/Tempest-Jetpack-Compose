@@ -9,7 +9,7 @@ A study rebuild of Atari's **Tempest** (1981) for Android, written in Kotlin wit
 The tube, the claw, the flipping enemies and the dive between levels are all drawn as vectors on a
 `Canvas` and driven by a single pure function.
 
-Open source under the [MIT licence](LICENSE). **📖 [Read the 19-chapter tutorial](#tutorial)** that
+Open source under the [MIT licence](LICENSE). **📖 [Read the 20-chapter tutorial](#tutorial)** that
 builds this app from an empty project.
 
 > **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with,
@@ -142,7 +142,7 @@ game progress deterministic instead of a race against wall-clock time.
 [`tutorial.html`](tutorial.html) locally (GitHub shows HTML files as source, so the hosted link is
 the readable one).
 
-A 19-chapter course that builds this app from an empty Android Studio project — each chapter
+A 20-chapter course that builds this app from an empty Android Studio project — each chapter
 written from the real, reviewed code after that phase actually shipped, not from a plan:
 
 | # | Chapter | # | Chapter |
@@ -157,6 +157,7 @@ written from the real, reviewed code after that phase actually shipped, not from
 | 07 | Spikes (baseline, per-lane) | 16 | The tube shoots back |
 | 08 | Warp transition + second web shape | 17 | The control bug you can't see |
 | | | 18 | Making it feel like something |
+| | | 19 | One unfamiliar phone |
 
 ## Other documentation
 
@@ -187,6 +188,8 @@ Recorded honestly rather than quietly:
   would silently forget themselves.
 - **Gamepad analog sticks aren't handled.** The D-pad and buttons work; analog axes arrive as
   generic `MotionEvent`s rather than key events and need separate plumbing.
+- **Portrait only.** The tube assumes a vertical vanishing point with the HUD above and controls
+  below; landscape is locked out rather than laid out.
 - Attract mode and a top-ten score table are unbuilt. See `progress.md`.
 
 ---

@@ -3,12 +3,15 @@ package com.carlospinan.tempest.atari.presentation.menu
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,13 +65,25 @@ fun MenuScreen(
     }
     var dragAccumulatorDeg by remember { mutableStateOf(0f) }
 
+    // Scrolls, rather than centring a fixed-height column in whatever space happens to exist. The
+    // hub was the one screen that never did -- every spoke has scrolled via ScreenScaffold all
+    // along -- and it dropped SETTINGS and CREDITS off the bottom on a short viewport. A large
+    // accessibility font scale does the same thing on an ordinary portrait phone.
+    //
+    // The gesture is now explicitly horizontal-only. detectDragGestures fires on any direction and
+    // this handler then read only `dragAmount.x`, which was harmless while nothing else wanted
+    // vertical drags; adding a scroll to the same subtree would have made the two fight over every
+    // gesture.
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 24.dp)
             .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
+                detectHorizontalDragGestures { change, dragAmount ->
                     change.consume()
-                    dragAccumulatorDeg += -dragAmount.x * 0.5f
+                    dragAccumulatorDeg += -dragAmount * 0.5f
                     while (dragAccumulatorDeg >= DEGREES_PER_LEVEL_STEP) {
                         dragAccumulatorDeg -= DEGREES_PER_LEVEL_STEP
                         selectedLevel = (selectedLevel + 1).coerceAtMost(MAX_SKILLSTEP_LEVEL)
