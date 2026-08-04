@@ -17,6 +17,11 @@ sealed interface GameIntent {
     data class SubmitInitials(val initials: String) : GameIntent
     data object ExitToMenu : GameIntent
     data class ZapperPressed(val randomSeed: Int) : GameIntent
+
+    /** Freeze/unfreeze a run. GameStatus.Paused has existed (and correctly short-circuited Tick)
+     * since Phase 9a, but nothing could produce it until now -- on mobile a call or a notification
+     * mid-run deserves a freeze, not a death. */
+    data object TogglePause : GameIntent
 }
 
 data class GameState(

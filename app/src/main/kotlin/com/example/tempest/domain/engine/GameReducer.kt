@@ -234,6 +234,20 @@ object GameReducer {
                 }
             }
 
+            is GameIntent.TogglePause -> when (state.status) {
+                // Only a live run can pause, and only a paused run can resume. Warping and
+                // GameOver deliberately ignore this -- pausing mid-warp or after death would
+                // strand the status machine in a state nothing resumes from.
+                GameStatus.Playing -> state.copy(status = GameStatus.Paused) to emptyList()
+                GameStatus.Paused -> state.copy(
+                    status = GameStatus.Playing,
+                    // Drop the stale timestamp: without this the first tick after resuming would
+                    // compute dt from before the pause and jump every enemy forward at once.
+                    lastFrameTimeNanos = 0L,
+                ) to emptyList()
+                GameStatus.Warping, GameStatus.GameOver -> state to emptyList()
+            }
+
             is GameIntent.ExitToMenu ->
                 state to listOf(GameEffect.RequestExitToMenu)
 

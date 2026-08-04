@@ -19,4 +19,22 @@ sealed interface Route {
     /** startLevel is the only argument passed through navigation — an identifier, not an object. */
     @Serializable
     data class Game(val startLevel: Int) : Route
+
+    // Menu spokes. All argument-free: each is a read-only view of persisted or static data, so
+    // there is nothing to pass in and nothing to pass back. Back from any of them returns to Menu.
+
+    @Serializable
+    data object HighScores : Route
+
+    @Serializable
+    data object Settings : Route
+
+    @Serializable
+    data object HowToPlay : Route
+
+    @Serializable
+    data object Codex : Route
+
+    @Serializable
+    data object Credits : Route
 }

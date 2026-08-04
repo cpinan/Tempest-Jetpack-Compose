@@ -14,7 +14,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.tempest.presentation.game.GameScreen
+import com.example.tempest.presentation.menu.CodexScreen
+import com.example.tempest.presentation.menu.CreditsScreen
+import com.example.tempest.presentation.menu.HighScoresScreen
+import com.example.tempest.presentation.menu.HowToPlayScreen
 import com.example.tempest.presentation.menu.MenuScreen
+import com.example.tempest.presentation.menu.SettingsScreen
 import com.example.tempest.presentation.splash.SplashScreen
 
 private const val TRANSITION_MS = 220
@@ -60,8 +65,42 @@ fun TempestNavHost(navController: NavHostController = rememberNavController()) {
                         launchSingleTop = true
                     }
                 },
+                // Spokes are plain pushes: back from any of them returns to this hub, which is
+                // what a player expects and needs no popUpTo shaping at all.
+                onOpenHighScores = { navController.navigate(Route.HighScores) },
+                onOpenHowToPlay = { navController.navigate(Route.HowToPlay) },
+                onOpenCodex = { navController.navigate(Route.Codex) },
+                onOpenSettings = { navController.navigate(Route.Settings) },
+                onOpenCredits = { navController.navigate(Route.Credits) },
             )
         }
+
+        // Each spoke gets the same fade, and each is handed a single onBack that pops one entry --
+        // none of them ever sees the NavController itself (spec.md §8.2).
+        composable<Route.HighScores>(
+            enterTransition = { fadeThroughBlackIn() },
+            popExitTransition = { fadeThroughBlackOut() },
+        ) { HighScoresScreen(onBack = { navController.popBackStack() }) }
+
+        composable<Route.HowToPlay>(
+            enterTransition = { fadeThroughBlackIn() },
+            popExitTransition = { fadeThroughBlackOut() },
+        ) { HowToPlayScreen(onBack = { navController.popBackStack() }) }
+
+        composable<Route.Codex>(
+            enterTransition = { fadeThroughBlackIn() },
+            popExitTransition = { fadeThroughBlackOut() },
+        ) { CodexScreen(onBack = { navController.popBackStack() }) }
+
+        composable<Route.Settings>(
+            enterTransition = { fadeThroughBlackIn() },
+            popExitTransition = { fadeThroughBlackOut() },
+        ) { SettingsScreen(onBack = { navController.popBackStack() }) }
+
+        composable<Route.Credits>(
+            enterTransition = { fadeThroughBlackIn() },
+            popExitTransition = { fadeThroughBlackOut() },
+        ) { CreditsScreen(onBack = { navController.popBackStack() }) }
 
         composable<Route.Game>(
             enterTransition = { zoomIntoTube() },

@@ -1,5 +1,8 @@
 package com.example.tempest.presentation.menu
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +42,14 @@ private const val MAX_SKILLSTEP_LEVEL = 99
  * WebShape's lanes -- no lane count or wraparound here, just a clamped 1..99 range.
  */
 @Composable
-fun MenuScreen(onStartGame: (startLevel: Int) -> Unit) {
+fun MenuScreen(
+    onStartGame: (startLevel: Int) -> Unit,
+    onOpenHighScores: () -> Unit = {},
+    onOpenHowToPlay: () -> Unit = {},
+    onOpenCodex: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenCredits: () -> Unit = {},
+) {
     val context = LocalContext.current
     val repository = remember { HighScoreDataStoreImpl(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -118,6 +128,40 @@ fun MenuScreen(onStartGame: (startLevel: Int) -> Unit) {
                     onStartGame(selectedLevel)
                 },
             )
+
+            // Menu spokes. Every one is a leaf that comes straight back here, so the hub stays the
+            // only place the player ever has to navigate from (spec.md §8.1's small graph).
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MenuLink("HIGH SCORES", onOpenHighScores)
+                MenuLink("HOW TO PLAY", onOpenHowToPlay)
+                MenuLink("ENEMY CODEX", onOpenCodex)
+                MenuLink("SETTINGS", onOpenSettings)
+                MenuLink("CREDITS", onOpenCredits)
+            }
         }
     }
+}
+
+/** Secondary menu entry: deliberately quieter than START, which stays the one primary action. */
+@Composable
+private fun MenuLink(text: String, onClick: () -> Unit) {
+    BasicText(
+        text = text,
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(vertical = 6.dp, horizontal = 12.dp),
+        style = TextStyle(
+            color = TempestColors.InkDim,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 13.sp,
+            letterSpacing = 3.sp,
+        ),
+    )
 }

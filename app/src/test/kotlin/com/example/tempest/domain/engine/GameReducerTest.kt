@@ -2203,4 +2203,57 @@ class GameReducerTest {
         val (_, effectsOne) = GameReducer.reduce(oneCharge, GameIntent.ZapperPressed(randomSeed = 0))
         assertEquals(listOf(GameEffect.ZapperFiredRandom), effectsOne)
     }
+
+    // === Pause tests (the GameStatus.Paused gap the nav proposal flagged) ===
+
+    @Test
+    fun `TogglePause from Playing pauses, and from Paused resumes`() {
+        val playing = GameState(status = GameStatus.Playing)
+
+        val (paused, pausedEffects) = GameReducer.reduce(playing, GameIntent.TogglePause)
+        assertEquals(GameStatus.Paused, paused.status)
+        assertEquals(emptyList<GameEffect>(), pausedEffects)
+
+        val (resumed, _) = GameReducer.reduce(paused, GameIntent.TogglePause)
+        assertEquals(GameStatus.Playing, resumed.status)
+    }
+
+    @Test
+    fun `Resuming clears lastFrameTimeNanos so the first tick back does not apply the paused duration`() {
+        val paused = GameState(status = GameStatus.Paused, lastFrameTimeNanos = 5_000_000_000L)
+
+        val (resumed, _) = GameReducer.reduce(paused, GameIntent.TogglePause)
+
+        // Without this reset the next Tick would compute dt across the whole pause and teleport
+        // every enemy forward at once.
+        assertEquals(0L, resumed.lastFrameTimeNanos)
+    }
+
+    @Test
+    fun `TogglePause is ignored while Warping or GameOver`() {
+        listOf(GameStatus.Warping, GameStatus.GameOver).forEach { status ->
+            val initial = GameState(status = status)
+
+            val (result, effects) = GameReducer.reduce(initial, GameIntent.TogglePause)
+
+            assertEquals(initial, result)
+            assertEquals(emptyList<GameEffect>(), effects)
+        }
+    }
+
+    @Test
+    fun `A Tick while Paused does not advance enemies or frameCount past the status gate`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Paused,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0.5f, (result.enemies[0] as Enemy.Flipper).depth, 0.0001f)
+        assertEquals(GameStatus.Paused, result.status)
+    }
 }

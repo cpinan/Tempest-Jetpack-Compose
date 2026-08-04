@@ -148,15 +148,32 @@ fun GameScreen(
                         letterSpacing = 2.sp,
                     ),
                 )
-                BasicText(
-                    text = "LEVEL ${state.level}",
-                    style = TextStyle(
-                        color = TempestColors.InkDim,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        letterSpacing = 2.sp,
-                    ),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(
+                        text = "LEVEL ${state.level}",
+                        style = TextStyle(
+                            color = TempestColors.InkDim,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            letterSpacing = 2.sp,
+                        ),
+                    )
+                    BasicText(
+                        text = "II",
+                        modifier = Modifier
+                            .pointerInput(Unit) {
+                                detectTapGestures { viewModel.onIntent(GameIntent.TogglePause) }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = TextStyle(
+                            color = TempestColors.Cyan,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            letterSpacing = 1.sp,
+                        ),
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -284,6 +301,41 @@ fun GameScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text("ZAP")
+            }
+        }
+
+        // Pause overlay. Sits above the controls but below the Game Over overlay, matching the
+        // z-order rule Chapter 9 established: the later sibling wins hit-testing, and a finished
+        // run must always beat a paused one.
+        if (state.status == GameStatus.Paused) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                VectorPanel {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        BasicText(
+                            text = "PAUSED",
+                            style = TextStyle(
+                                color = TempestColors.Cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                letterSpacing = 5.sp,
+                            ),
+                        )
+                        BasicText(
+                            text = "SCORE ${state.score}",
+                            style = TextStyle(
+                                color = TempestColors.Ink,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.sp,
+                            ),
+                        )
+                        VectorButton(text = "RESUME", onClick = { viewModel.onIntent(GameIntent.TogglePause) })
+                        VectorButton(text = "QUIT", onClick = { viewModel.onIntent(GameIntent.ExitToMenu) })
+                    }
+                }
             }
         }
 
