@@ -4,6 +4,10 @@ import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 
+/** Duration in seconds of the warp transition between levels (spec.md §8.6/§12). Public so both
+ * GameReducer (countdown) and GameScreen/TubeRenderer (zoom-progress rendering) share one value. */
+const val WARP_DURATION_SEC = 1.2f
+
 sealed interface GameIntent {
     data class StartGame(val startLevel: Int) : GameIntent
     data class Drag(val deltaAngleDeg: Float) : GameIntent
@@ -16,6 +20,7 @@ data class GameState(
     val status: GameStatus = GameStatus.Playing,
     val frameCount: Long = 0,
     val web: WebShape = WebShape.EMPTY,
+    val level: Int = 1,
     val playerLane: Int = 0,
     val dragAccumulatorDeg: Float = 0f,
     val isFiring: Boolean = false,
@@ -29,7 +34,9 @@ data class GameState(
     val enemySpawnTimerSec: Float = 1f,
     val nextEnemyId: Long = 0L,
     val nextSpawnLane: Int = 0,
-    val spikes: Map<Int, Float> = emptyMap(),  // laneIndex -> length 0f..1f, grown from center
+    val spikes: Map<Int, Float> = emptyMap(),
+    val enemiesSpawnedThisLevel: Int = 0,
+    val warpTimerSec: Float = 0f,
 )
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }

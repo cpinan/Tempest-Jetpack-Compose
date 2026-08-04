@@ -42,6 +42,12 @@ fun GameScreen(
         }
     }
 
+    val warpProgress = if (state.status == GameStatus.Warping) {
+        1f - (state.warpTimerSec / WARP_DURATION_SEC).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -59,12 +65,14 @@ fun GameScreen(
             projectiles = state.projectiles,
             enemies = state.enemies,
             spikes = state.spikes,
+            warpProgress = warpProgress,
             modifier = Modifier.fillMaxSize(),
         )
 
         // Debug UI overlay (foreground)
         Column(Modifier.padding(24.dp)) {
             Text("status: ${state.status}")
+            Text("level: ${state.level}")
             Text("frameCount: ${state.frameCount}")
             Text("playerLane: ${state.playerLane}")
             Text("projectiles: ${state.projectiles.size}")

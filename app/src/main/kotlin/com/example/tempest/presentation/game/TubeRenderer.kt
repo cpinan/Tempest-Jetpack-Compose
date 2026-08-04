@@ -22,13 +22,14 @@ fun TubeRenderer(
     projectiles: List<Projectile> = emptyList(),
     enemies: List<Enemy> = emptyList(),
     spikes: Map<Int, Float> = emptyMap(),
+    warpProgress: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
         if (web.vertices.isEmpty()) return@Canvas
 
         val screenCenter = Offset(size.width / 2f, size.height / 2f)
-        val scale = min(size.width, size.height) / 2f * 0.8f
+        val scale = min(size.width, size.height) / 2f * 0.8f * (1f - warpProgress)
 
         // Project vertices from normalized space to screen space
         val projectedVertices = web.vertices.map { normalizedPoint ->

@@ -7,6 +7,7 @@ import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
 import com.example.tempest.presentation.game.GameStatus
+import com.example.tempest.presentation.game.WARP_DURATION_SEC
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -598,5 +599,170 @@ class GameReducerTest {
         assertEquals(0, result.enemies.size)
         assertEquals(150, result.score)  // only enemy collision score, not spike + enemy
         assertEquals(0.5f, result.spikes[3] ?: 0f, 0.001f)  // spike unchanged (projectile didn't hit it)
+    }
+
+    // === Phase 8 Warp Tests ===
+
+    @Test
+    fun `LevelFactory webFor cycles between circleWeb and openArcWeb by level`() {
+        val level1 = LevelFactory.webFor(1)
+        val level2 = LevelFactory.webFor(2)
+        val level3 = LevelFactory.webFor(3)
+
+        assertEquals(true, level1.closed)
+        assertEquals(16, level1.vertices.size)
+        assertEquals(false, level2.closed)
+        assertEquals(10, level2.vertices.size)
+        assertEquals(true, level3.closed)   // cycles back to shape 0
+        assertEquals(16, level3.vertices.size)
+    }
+
+    @Test
+    fun `Real LevelFactory openArcWeb clamps at both boundary lanes without wrapping`() {
+        val web = LevelFactory.openArcWeb(sides = 10, spanDegrees = 270f)
+        val degreesPerLane = 360f / 10f  // 36f, same convention as existing open-web tests
+
+        // Try to drag past the last lane (index 9)
+        val atEnd = GameState(web = web, playerLane = 9, dragAccumulatorDeg = 0f)
+        val (afterForward, _) = GameReducer.reduce(atEnd, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+        assertEquals(9, afterForward.playerLane)
+        assertEquals(0f, afterForward.dragAccumulatorDeg)
+
+        // Try to drag past the first lane (index 0)
+        val atStart = GameState(web = web, playerLane = 0, dragAccumulatorDeg = 0f)
+        val (afterBackward, _) = GameReducer.reduce(atStart, GameIntent.Drag(deltaAngleDeg = -degreesPerLane))
+        assertEquals(0, afterBackward.playerLane)
+        assertEquals(0f, afterBackward.dragAccumulatorDeg)
+    }
+
+    @Test
+    fun `All enemies cleared after at least one spawned this level triggers Warping with a full warp timer`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            enemySpawnTimerSec = 5f,      // far from spawning another one this tick
+            status = GameStatus.Playing,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.Warping, result.status)
+        assertEquals(WARP_DURATION_SEC, result.warpTimerSec, 0.001f)
+    }
+
+    @Test
+    fun `Empty enemies list before any enemy has spawned this level does NOT trigger Warping`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 0,
+            enemySpawnTimerSec = 5f,
+            status = GameStatus.Playing,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.Playing, result.status)
+        assertEquals(0f, result.warpTimerSec)
+    }
+
+    @Test
+    fun `A Tick while Warping decrements warpTimerSec by dt and does not touch enemies or spikes`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Warping,
+            warpTimerSec = 1.0f,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            spikes = mapOf(0 to 0.3f),
+        )
+
+        val dtSec = 0.016666667f
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(GameStatus.Warping, result.status)
+        assertEquals(1.0f - dtSec, result.warpTimerSec, 0.001f)
+        assertEquals(1, result.enemies.size)  // untouched, no movement/collision processing
+        assertEquals(0.3f, result.spikes[0])  // untouched, no growth
+    }
+
+    @Test
+    fun `A Tick while Warping whose timer reaches zero advances the level, loads the next web, and resets per-level state`() {
+        val initial = GameState(
+            status = GameStatus.Warping,
+            level = 1,
+            warpTimerSec = 0.01f,  // about to expire
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            spikes = mapOf(0 to 0.9f),
+            score = 500,
+            lives = 2,
+            playerLane = 7,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.Playing, result.status)
+        assertEquals(2, result.level)
+        assertEquals(false, result.web.closed)   // level 2 is the open arc shape
+        assertEquals(10, result.web.vertices.size)
+        assertEquals(emptyList<Any>(), result.enemies)
+        assertEquals(emptyList<Any>(), result.projectiles)
+        assertEquals(0, result.playerLane)
+        assertEquals(10, result.spikes.size)     // one entry per lane of the new web
+        assertEquals(0f, result.spikes[0])
+        assertEquals(0, result.enemiesSpawnedThisLevel)
+        assertEquals(0f, result.warpTimerSec)
+        assertEquals(500, result.score)  // preserved across warp
+        assertEquals(2, result.lives)    // preserved across warp
+    }
+
+    @Test
+    fun `Warp trigger with a lethal spike on the player's current lane costs one life but still warps`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 4,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            enemySpawnTimerSec = 5f,
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(4, 0.95f) },
+            lives = 3,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.lives)             // one life lost
+        assertEquals(GameStatus.Warping, result.status)  // still warps
+        assertEquals(WARP_DURATION_SEC, result.warpTimerSec, 0.001f)
+    }
+
+    @Test
+    fun `Warp trigger with a lethal spike that brings lives to 0 sets GameOver instead of Warping`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 4,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            enemySpawnTimerSec = 5f,
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(4, 0.95f) },
+            lives = 1,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.lives)
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(0f, result.warpTimerSec)   // no warp timer set, warp did not happen
     }
 }
