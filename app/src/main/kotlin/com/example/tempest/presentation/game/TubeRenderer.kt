@@ -10,12 +10,13 @@ import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.uikit.TempestColors
 
 /**
- * Static renderer for the Tempest tube web.
+ * Renderer for the Tempest tube web and player position.
  * Projects normalized vertices (-1f..1f) to screen space and draws lanes with a glowing effect.
  */
 @Composable
 fun TubeRenderer(
     web: WebShape,
+    playerLane: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
@@ -78,5 +79,15 @@ fun TubeRenderer(
             radius = 2f,
             center = screenCenter,
         )
+
+        // Draw player marker at the current lane's rim vertex
+        if (projectedVertices.isNotEmpty() && playerLane in projectedVertices.indices) {
+            val playerPosition = projectedVertices[playerLane]
+            drawCircle(
+                color = TempestColors.Magenta,
+                radius = 10f,
+                center = playerPosition,
+            )
+        }
     }
 }

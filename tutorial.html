@@ -332,15 +332,15 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:24%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">4 / 17 chapters written</div>
+      <div class="rail-meter"><span style="width:29%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">5 / 17 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
       <a class="nav-item" data-status="done" href="#phase-1"><span class="dot"></span><span><span class="num">01</span>MVI skeleton</span></a>
       <a class="nav-item" data-status="done" href="#phase-2"><span class="dot"></span><span><span class="num">02</span>Navigation shell + UI kit</span></a>
       <a class="nav-item" data-status="done" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
+      <a class="nav-item" data-status="done" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
@@ -1163,11 +1163,171 @@ for (vertex in projectedVertices) {
 
     <section class="phase" id="phase-4">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 04</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 04</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Player movement — the spinner feel</h2>
         <p class="phase-goal">Drag gesture to lane-snap movement, including wraparound.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 4.</div></div>
+
+      <div class="content-col">
+        <h3>Discrete lanes, not free-floating pixels</h3>
+        <p>
+          The blaster is never "at some pixel" — it's always at exactly one lane index. A drag
+          doesn't move a coordinate, it accumulates rotational pressure until that pressure crosses
+          a lane's worth of degrees, then the lane index steps by exactly one. This chapter
+          deliberately skips smooth inter-lane sliding (no <code>playerLaneOffset</code> yet) —
+          discrete snapping is simpler to get right first, and it's what "the most important
+          feel-check in the project" (development_plan.md's own words for this phase) needs to
+          prove before any interpolation polish is worth adding.
+        </p>
+
+        <h3>The contract grows to carry a real web</h3>
+        <p>
+          <code>StartGame</code> becomes a <code>data class</code> carrying <code>startLevel</code>
+          — spec.md §7.1 already described this shape from the start, so this isn't scope creep,
+          it's the moment the field actually becomes load-bearing: the reducer needs to know which
+          web to load. <code>GameState</code> gains <code>web</code>, <code>playerLane</code>, and
+          an internal <code>dragAccumulatorDeg</code> — the last one is reducer bookkeeping, never
+          read by the UI.
+        </p>
+
+        <pre><code>sealed interface GameIntent {
+    data class StartGame(val startLevel: Int) : GameIntent
+    data class Drag(val deltaAngleDeg: Float) : GameIntent
+    data class Tick(val frameTimeNanos: Long) : GameIntent
+}
+
+data class GameState(
+    val status: GameStatus = GameStatus.Playing,
+    val frameCount: Long = 0,
+    val web: WebShape = WebShape.EMPTY,
+    val playerLane: Int = 0,
+    val dragAccumulatorDeg: Float = 0f,
+)</code></pre>
+
+        <div class="callout">
+          <span class="icon">CONTRAST</span>
+          <span>Compare this to Chapter 3's review, where an unused <code>web: WebShape</code>
+          field got reverted from this exact same file for being dead weight. The difference:
+          <em>that</em> field had nothing reading or writing it. <em>This</em> field is set by
+          <code>StartGame</code> and read by the drag algorithm below on every single
+          <code>Drag</code> intent. Same field name, opposite verdict — the test isn't "does spec.md
+          mention it eventually," it's "does something real consume it right now."</span>
+        </div>
+
+        <h3>The snap algorithm — a <code>while</code> loop, not an <code>if</code></h3>
+        <p>
+          A single drag intent can carry enough rotation to cross several lane boundaries at once
+          (a fast flick, or a big swipe in an automated test) — so consuming the accumulator has to
+          loop, not just check once:
+        </p>
+
+        <pre><code>is GameIntent.Drag -> {
+    val laneCount = state.web.vertices.size
+    if (laneCount == 0) state to emptyList()
+    else {
+        val degreesPerLane = 360f / laneCount
+        var accumulator = state.dragAccumulatorDeg + intent.deltaAngleDeg
+        var lane = state.playerLane
+
+        while (accumulator >= degreesPerLane) {
+            if (!state.web.closed && lane == laneCount - 1) { accumulator = 0f; break }
+            accumulator -= degreesPerLane
+            lane = if (state.web.closed) (lane + 1).mod(laneCount) else lane + 1
+        }
+        while (accumulator <= -degreesPerLane) {
+            if (!state.web.closed && lane == 0) { accumulator = 0f; break }
+            accumulator += degreesPerLane
+            lane = if (state.web.closed) (lane - 1).mod(laneCount) else lane - 1
+        }
+
+        state.copy(playerLane = lane, dragAccumulatorDeg = accumulator) to emptyList()
+    }
+}</code></pre>
+
+        <p>Three details worth calling out explicitly, because each one is a plausible bug if skipped:</p>
+        <ul>
+          <li><strong><code>Int.mod()</code>, not <code>%</code>.</strong> Kotlin's <code>%</code>
+            can return a negative result for a negative dividend; <code>.mod()</code> floors
+            correctly, so lane <code>0</code> minus one step wraps to lane <code>15</code>
+            instead of lane <code>-1</code>.</li>
+          <li><strong>Open-web boundaries reset the accumulator, they don't just stop.</strong>
+            Without the <code>accumulator = 0f</code> on clamp, pressure would keep piling up
+            against the wall while held there — then reversing direction would have to "unwind"
+            all that pent-up pressure before the ship visibly moved, a rubber-band-lag bug that's
+            easy to miss in a quick manual test but obvious the moment someone actually drags back
+            and forth at an edge.</li>
+          <li><strong>The open-web branch is unit-tested with zero open shapes existing in
+            <code>LevelFactory</code>.</strong> The reducer doesn't care where a <code>WebShape</code>
+            comes from, so the test constructs one by hand. development_plan.md's own risk list
+            flags open-web logic as "untested until Phase 8" — this chapter tests the logic three
+            phases early, since the code exists now regardless of when the content does.</li>
+        </ul>
+
+        <h3>Wiring: auto-start, drag gesture, player marker</h3>
+        <p>
+          The screen now dispatches <code>StartGame</code> itself on entry — you shouldn't have to
+          tap a debug button before the web appears:
+        </p>
+        <pre><code>LaunchedEffect(startLevel) {
+    viewModel.onIntent(GameIntent.StartGame(startLevel))
+}
+
+Box(
+    Modifier
+        .fillMaxSize()
+        .pointerInput(Unit) {
+            detectDragGestures { change, dragAmount ->
+                change.consume()
+                viewModel.onIntent(GameIntent.Drag(deltaAngleDeg = -dragAmount.x * 0.5f))
+            }
+        }
+) {
+    TubeRenderer(web = state.web, playerLane = state.playerLane, modifier = Modifier.fillMaxSize())
+    Column(Modifier.padding(24.dp)) {
+        Text("status: ${'$'}{state.status}")
+        Text("frameCount: ${'$'}{state.frameCount}")
+        Text("playerLane: ${'$'}{state.playerLane}")
+        Button(onClick = { viewModel.onIntent(GameIntent.StartGame(startLevel)) }) { Text("Start") }
+    }
+}</code></pre>
+        <p class="dim">
+          <code>0.5f</code> degrees-per-pixel is a starting sensitivity constant, not a tuned
+          value — expect to revisit it once enemies add real time pressure in Chapter 6, per
+          development_plan.md's own note on this phase.
+        </p>
+
+        <p>
+          <code>TubeRenderer</code> gained a <code>playerLane: Int</code> parameter and draws a
+          small magenta dot at that lane's projected rim vertex — same projection math as the rim
+          itself, just evaluated for one specific vertex, in a color that reads clearly against the
+          cyan web.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Confirmed on-device, not just via the passing test suite: starting at lane 0 (the
+          rightmost vertex), a real <code>adb shell input swipe</code> dragging 400px left landed
+          at lane 8 — exactly the opposite side of the circle. 400px × 0.5°/px = 200°, and
+          200° ÷ 22.5°-per-lane ≈ 8.9, which the stepping loop correctly floors to 8 full lane
+          increments with the remainder left in the accumulator. Direction, magnitude, and
+          rendering all matched the algorithm's math independently, not just each other.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Dragging left/right visibly snaps the magenta marker between lanes around the
+              full circle, wraparound included — confirmed via real swipe input, not just a test
+              suite.</li>
+            <li>All 6 reducer tests pass, including the open-web boundary/reverse-movement pair
+              built from a hand-constructed <code>WebShape</code>.</li>
+            <li>Chapter 1/3's debug UI and static web render both still work — nothing regressed.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-5">

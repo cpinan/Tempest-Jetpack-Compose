@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-03 · **Repo:** git initialized, 7 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 4/17 chapters written
+**Last updated:** 2026-08-03 · **Repo:** git initialized, 8 commits, builds green
+(`./gradlew build` passing) · **Tutorial:** 5/17 chapters written
 
 ---
 
@@ -16,9 +16,10 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 | 1 | MVI skeleton: `GameContract` (Intent/State/Effect), pure `GameReducer` (zero `android.*` imports, verified), `GameViewModel` (StateFlow + effect Channel, `onIntent()` sole entry point), throwaway `GameScreen`, 2 passing `GameReducerTest` unit tests | Haiku (delegated) | Reviewed diff against constraints, independently re-ran `./gradlew build` before accepting |
 | 2 | Navigation shell + Atari UI kit: `Route` sealed interface (Splash/Menu/Game), `TempestNavHost` (sole `NavController` owner), custom zoom/fade transitions, `TempestTheme`/`VectorButton`/`VectorPanel`/`BlinkingText` | Sonnet | Installed + driven on emulator (Pixel 8 Pro API 33): Splash auto-advance, Start→Game with `startLevel`, back-stack behavior at both levels, `grep` confirms zero `NavController` leaks outside `presentation/nav/` |
 | 3 | Tube renderer, static: `WebShape` (+ locked `depth` convention doc comment), `LevelFactory.circleWeb(16)`, `TubeRenderer` (Canvas projection + layered-`DrawScope` glow), wired into `GameScreen` as a background layer behind Chapter 1's debug UI | Haiku (delegated) | Reviewed diff, reverted one out-of-scope/unused change (see below), independently rebuilt + installed + screenshotted on-device |
+| 4 | Player movement: `StartGame(startLevel)`, `Drag` intent, discrete lane-snap reducer algorithm (wraparound via `Int.mod`, open-web boundary clamp with accumulator reset), drag gesture wired in `GameScreen`, magenta player marker in `TubeRenderer`, 6 reducer tests | Haiku (delegated) | Reviewed diff (clean, matched the specified algorithm exactly), independently rebuilt + installed + ran a real `adb input swipe` — 400px drag landed at lane 8, matching the math exactly (400px × 0.5°/px ÷ 22.5°/lane ≈ 8.9, floored to 8) |
 
 Phase 0/1 tutorial chapters were written *before* implementation and matched the shipped code
-exactly. Phase 2 and 3's chapters were written *after*, from the real (and once-corrected) code.
+exactly. Phases 2-4's chapters were written *after*, from the real (and reviewed/corrected) code.
 
 **Bug found and fixed during Phase 2's on-device verification:** `GameScreen`'s status/frameCount
 `Text` was invisible (black-on-black) because nothing established `LocalContentColor` — Material3
@@ -46,7 +47,6 @@ Game screen renders a static glowing 16-sided web behind the debug HUD.
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 4 | Player movement: drag → lane snap, wraparound | Haiku | Flagged as the most important feel-check in the project |
 | 5 | Shooting: fire-rate-limited projectiles | Haiku | |
 | 6 | Flipper enemy, collisions, HUD | Haiku | First "actual game" milestone |
 | 7 | Spikes, baseline per-lane (not random-single-lane) | Haiku | Corrected rule per spec §2 |
@@ -60,11 +60,11 @@ Game screen renders a static glowing 16-sided web behind the debug HUD.
 | 15 | Testing pass: backfill reducer/nav coverage | Haiku | |
 | 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
 
-Tutorial chapters for phases 4–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
+Tutorial chapters for phases 5–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
 gets written for real once its phase is built and reviewed, per the workflow in `delegation_plan.md` §3.
 
 ---
 
 ## Next action
 
-Phase 4 (player movement — drag-to-lane-snap), delegated to Haiku, not yet started.
+Phase 5 (shooting — fire-rate-limited projectiles), delegated to Haiku, not yet started.
