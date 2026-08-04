@@ -349,7 +349,7 @@
       <a class="nav-item" data-status="done" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
       <a class="nav-item" data-status="done" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
       <a class="nav-item" data-status="done" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
+      <a class="nav-item" data-status="done" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Testing pass</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>Stretch goals</span></a>
@@ -2649,11 +2649,128 @@ val tubeColor = TempestColors.TubePalette[paletteIndex.mod(TempestColors.TubePal
 
     <section class="phase" id="phase-13">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 13</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 13</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Audio &amp; haptics</h2>
         <p class="phase-goal">Wiring every GameEffect to a sound/vibration, and nothing else.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 13.</div></div>
+
+      <div class="content-col">
+        <h3>GameEffect finally grows into the shape spec.md always gave it</h3>
+        <p>
+          <code>GameEffect.PlaySound(id: SoundId)</code> and <code>Vibrate(pattern: HapticPattern)</code>
+          were both in spec.md §7.1's very first contract sketch, back in Chapter 1 — this is just
+          the chapter that finally gives them real emission sites. `SoundId` is deliberately an inert
+          enum with no behavior of its own: the reducer only ever says <em>which</em> event happened
+          (`SoundId.EnemyDestroyedPulsar`, `SoundId.LevelClear`, …), never how it should sound. That
+          split is what keeps the reducer pure — it names events, the UI layer decides what "Pulsar
+          destroyed" is supposed to sound like.
+        </p>
+
+        <h3>Roughly ten emission sites, zero gameplay-logic changes</h3>
+        <p>
+          The diff touches nearly every step of the `Tick` pipeline, but every single touch is
+          additive — one `tickEffects += GameEffect.PlaySound(...)` line at an existing decision
+          point, never a change to the surrounding movement/collision/capture math. A representative
+          sample: enemy destruction reuses the exact per-type dispatch pattern
+          <code>scoreFor()</code> already established, just for sound instead of points:
+        </p>
+        <pre><code>private fun soundFor(enemy: Enemy): SoundId = when (enemy) {
+    is Enemy.Flipper -> SoundId.EnemyDestroyedFlipper
+    is Enemy.Spiker -> SoundId.EnemyDestroyedSpiker
+    is Enemy.Fuseball -> SoundId.EnemyDestroyedFuseball
+    is Enemy.Pulsar -> SoundId.EnemyDestroyedPulsar
+    is Enemy.Tanker -> SoundId.EnemyDestroyedTanker
+}</code></pre>
+        <p>
+          Level transitions get two distinct cues at two distinct moments, not one sound reused
+          twice: <code>LevelClear</code> plays the instant the field empties out (step 9, the same
+          tick <code>Warping</code> begins), <code>Warp</code> plays later, when the timer completes
+          and the new level actually loads (inside Chapter 8's <code>Warping</code>-status branch).
+          Capture/death sounds needed a little more care: every life lost plays
+          <code>PlayerCapture</code> + a <code>Capture</code> haptic regardless of cause (Flipper
+          contact, Fuseball proximity, Pulsar discharge, a lethal spike via either <code>Drag</code>
+          or a warp-trigger check), and a fatal hit — the one that brings lives to zero — additionally
+          plays <code>GameOver</code> on top, not instead.
+        </p>
+
+        <h3>A real constraint, named instead of hidden: no audio assets exist</h3>
+        <p>
+          Spec.md §14 calls for real sound design via <code>SoundPool</code> + <code>res/raw/</code>
+          files. This project has no sourced or generated audio assets, and this session has no way
+          to produce any — no synthesis tool, no legitimate source to pull arcade SFX from. Shipping
+          a silently-no-op <code>SoundEngine</code> was the easy option; the better one was picking a
+          built-in Android API that needs zero external files and genuinely makes sound:
+        </p>
+        <pre><code>class SoundEngine {
+    private val toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+
+    fun play(id: SoundId) {
+        val (tone, durationMs) = toneFor(id)
+        toneGenerator.startTone(tone, durationMs)
+    }
+    // toneFor() maps each SoundId to a distinct ToneGenerator.TONE_* constant + duration
+}</code></pre>
+        <p class="dim">
+          Every <code>SoundId</code> maps to a genuinely distinct, audible tone today — placeholder
+          feedback, not real sound design, but functioning rather than silent. Swapping in a real
+          <code>SoundPool</code>-backed implementation later touches only this one file; every
+          <code>GameEffect.PlaySound</code> call site in the reducer and in
+          <code>GameScreen</code> stays exactly as it is. Same category of pragmatic, clearly-flagged
+          deviation as Chapter 2's <code>BlurMaskFilter</code> → layered-<code>DrawScope</code> glow
+          correction, when the spec'd API didn't resolve against this project's Compose BOM.
+        </p>
+
+        <h3>Haptics stay narrow on purpose</h3>
+        <p>
+          Unlike sound (fifteen distinct cues), haptics cover exactly two patterns —
+          <code>Capture</code> and <code>Zapper</code> — matching development_plan.md's explicit
+          scope ("haptics on death/capture + zapper use only," not a buzz on every single sound
+          event). Implemented with <code>VibrationEffect.createOneShot(...)</code> directly against
+          <code>android.os.Vibrator</code>, no wrapper class needed for something this small; this
+          project's <code>minSdk</code> is already 26, so the modern <code>VibrationEffect</code> API
+          is unconditionally available, no legacy-API fallback branch required. Needs one new
+          manifest line most phases never have to think about:
+        </p>
+        <pre><code>&lt;uses-permission android:name="android.permission.VIBRATE" /&gt;</code></pre>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Diff reviewed line-for-line against the exact algorithm handed to the delegate —
+          byte-for-byte match across every one of the ~10 emission sites in a genuinely large diff,
+          plus the new `SoundEngine`, the `GameViewModel`/`GameScreen` wiring, and the manifest
+          permission. (One phrase in the delegate's own summary — "+ Vibrate if Tanker splits" —
+          read like a possible undisclosed addition on first pass; grepped the actual diff
+          specifically for it and found nothing there, just imprecise wording in the report, not a
+          real deviation. Checked anyway rather than assumed.) Independently rebuilt, 112/112 green.
+          On-device: played a real session exercising fire, the ZAP button, a capture, and a
+          game-over-with-new-high-score in one run — confirmed via `adb logcat` that the app process
+          threw zero exceptions across any of those effect paths (`ToneGenerator`/`Vibrator`
+          instantiation and calls all succeeded), and confirmed every pre-existing UI element
+          (HUD, overlay, tube rendering, zapper pips) still behaves correctly with the new effect
+          plumbing layered in. Can't literally confirm audible tones from a screenshot — that's a
+          real limit of this verification method, stated plainly rather than implied to be more than
+          it is.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Every <code>GameEffect</code> variant produces a real sound/haptic call, not a
+              no-op — confirmed by code review of the 1:1 mapping in <code>SoundEngine</code>/
+              <code>GameScreen</code>, and by unit tests confirming the reducer actually emits each
+              one at the right moment.</li>
+            <li>The reducer never calls Android audio/haptic APIs directly — confirmed by
+              construction: <code>GameReducer.kt</code> has no `android.*` imports, same discipline
+              as every other phase.</li>
+            <li>A real play session exercising fire/zapper/capture/game-over produces zero crashes —
+              confirmed on-device via logcat across all four paths in one run.</li>
+            <li>All 112 reducer tests pass (100 prior + 12 new this chapter).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-14">
