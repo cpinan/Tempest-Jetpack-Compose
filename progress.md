@@ -204,3 +204,49 @@ not speculative work). Invisible levels 65-80 are already done.
 
 Everything in `app/`, `spec.md`, `development_plan.md`, `delegation_plan.md`, `tutorial.html` and
 this file is committed — `git status` should be clean.
+
+---
+
+## Next action — resume here
+
+**State:** all 17 phases done, all 17 tutorial chapters written, 38 commits, working tree clean.
+149 JVM + 8 instrumented tests green on a physical Pixel 10 Pro XL. The app is installed as
+`com.carlospinan.tempest.atari` and runs.
+
+**The next action is a play session, and it needs the user — not a model.** Everything below this
+line is blocked on that, because the remaining decisions are feel questions, and every attempt to
+settle them from a reference or a screenshot this session produced a worse answer than one round of
+"this doesn't feel right" did.
+
+### Ask about these four specifically
+
+Each is a constant chosen by guess, not measurement. File and line given so the next session can
+change one thing at a time:
+
+| Question | Constant | Where |
+|---|---|---|
+| Is it too hard once enemies start shooting? | `ENEMY_FIRE_INTRO_LEVEL = 3`, `ENEMY_FIRE_INTERVAL_SEC = 1.6f`, `ENEMY_BULLET_SPEED = 1.4f` | `GameReducer.kt:61,55`, `GameContract.kt:13` |
+| Do Fuseballs feel unfair? (shootable only mid-crossing — authentic, never played against) | `FUSEBALL_VULNERABLE_FROM/TO = 0.2f/0.8f` | `GameReducer.kt:67-68` |
+| Is 2.2s enough to react during the warp dive? | `WARP_DURATION_SEC = 2.2f` | `GameContract.kt:10` |
+| Does the stick turn at the right rate? | `MAX_DEG_PER_FRAME = 4.5f` | `RotaryJoystick.kt:28` |
+
+Also unmeasured: `waveSizeFor(tier) = min(8 + 3*tier, 30)` (`GameReducer.kt:171`) and
+`speedScaleFor` (+15%/tier, capped at tier 4, `GameReducer.kt:72`).
+
+### If the answer is "balance is fine, do something else"
+
+Work the ranked list in **Remaining** above, in order: outstanding reference findings (Flipper
+grab-and-drag death, per-level tuning tables, superzapper scoring) → unbuilt navigation screens
+(attract mode, persisting Settings, top-ten scores) → Phase 14's deferred visual polish → Phase 16
+stretch goals.
+
+### Before starting anything
+
+Read `README.md` for the architecture rules, then **Remaining** and **Notes worth not
+rediscovering** in this file. The notes section will save a wasted afternoon on the Compose test
+clock. Then run both suites to confirm a green baseline:
+
+```
+./gradlew build                        # 149 JVM tests
+./gradlew connectedDebugAndroidTest    # 8 instrumented, needs a device
+```
