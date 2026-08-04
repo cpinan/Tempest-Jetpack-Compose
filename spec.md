@@ -158,7 +158,7 @@ rate, matching the "same shapes, harder" repeat-cycle behavior at level 17+.
 | Persistence | Jetpack DataStore (Preferences) | High score, initials, last SkillStep level |
 | Audio | `SoundPool` wrapped in a repository | |
 | DI | Manual constructor injection (Hilt = stretch) | |
-| Min SDK | 26 | `BlurMaskFilter` glow works down to this |
+| Min SDK | 26 | The `DrawScope`-layered glow technique (§6.1) works down to this with no extra dependency |
 | Testing | JUnit (reducer/domain — pure Kotlin), Compose UI test (screens, sparingly) | |
 
 ### 6.1 Rendering: Compose Canvas vs OpenGL ES — decision
@@ -167,7 +167,7 @@ rate, matching the "same shapes, harder" repeat-cycle behavior at level 17+.
 |---|---|---|
 | Fits MVVM+MVI/Compose learning goal | Yes — stays inside the Compose mental model, `GameState` drives drawing directly | No — separate rendering pipeline, `GameState` has to be marshalled across an interop boundary every frame |
 | Complexity for this scene | Low — a few dozen to low-hundreds of lines/frame, no textures, no 3D | High — shader setup, GL thread lifecycle, EGL context management, all for content Canvas already handles fine |
-| Glow/bloom quality | Good enough via `BlurMaskFilter` (all API levels) or `RenderEffect` (API 31+) | Better (real shader bloom), but the gap is minor at this vertex count |
+| Glow/bloom quality | Good enough via layered `DrawScope` strokes (all API levels, see below) or `RenderEffect` (API 31+) | Better (real shader bloom), but the gap is minor at this vertex count |
 | Testability | Reducer stays pure Kotlin either way — rendering choice doesn't affect this | Same |
 | Performance ceiling | High relative to what this game needs (Tempest's original hardware drew this at 60fps on 1981 vector CRT hardware) | Higher, but headroom that isn't needed here |
 
@@ -176,6 +176,15 @@ levels.** OpenGL ES would add a real architecture seam (a non-Compose rendering 
 performance ceiling this game never approaches. Revisit only if profiling on a real device shows
 Canvas redraw is the bottleneck at max enemy/spike count — treat that as a stretch-goal
 experiment (§16), not a default assumption.
+
+**Glow implementation (corrected during Phase 2):** the originally-planned `BlurMaskFilter` /
+`Paint().asFrameworkPaint()` bridge does not resolve against this project's Compose BOM
+(2024.10.01) — `asFrameworkPaint` is an unresolved reference at that import path. The actual glow
+technique, used in `VectorButton` and every glow effect since, is pure `DrawScope`: draw the same
+shape 2–4 times with increasing `Stroke` width and decreasing color alpha (`drawRoundRect`,
+`drawLine`, etc., all directly in a `Modifier.drawBehind` or `Canvas` block — no framework-Paint
+interop, no extra imports). This works identically on every API level back to minSdk 26 and is
+what Phase 3's tube renderer and every later phase's glow should use.
 
 ---
 
@@ -336,7 +345,7 @@ vector aesthetic:
 
 | Component | Look |
 |---|---|
-| `VectorButton` | Outlined glowing rectangle (thin stroke, `BlurMaskFilter` glow per §7.1's decision), label in a blocky/vector-style font, no fill — matches vector-CRT line art rather than a Material filled button. |
+| `VectorButton` | Outlined glowing rectangle (thin stroke, layered-`DrawScope` glow per §6.1), label in a blocky/vector-style font, no fill — matches vector-CRT line art rather than a Material filled button. |
 | `VectorPanel` | Same glow-outline treatment for dialog/overlay backgrounds (Game Over, initials entry, pause). |
 | `BlinkingText` | Simple alpha-pulse composable for "PRESS START" / "GAME OVER" — an authentic arcade attract-mode cue. |
 | Typography | A single blocky/monospace display font for scores and headers (bundle a suitable free font, e.g. a "Press Start"-style face) — avoid the default system font for anything game-facing. |
@@ -489,7 +498,7 @@ works across sessions). `HighScoreRepository` interface in `domain/`, DataStore 
 com.example.tempest/
 ├── MainActivity.kt
 ├── domain/
-│   ├── model/          GameState, Enemy(+variants), WebShape, Player, Projectile, Route
+│   ├── model/          GameState, Enemy(+variants), WebShape, Player, Projectile
 │   ├── engine/          GameReducer, CollisionResolver, EnemyAi, LevelFactory, ScoreRules
 │   └── repository/      HighScoreRepository (interface)
 ├── data/
@@ -497,6 +506,7 @@ com.example.tempest/
 │   └── audio/           SoundEngine
 └── presentation/
     ├── nav/
+    │   ├── Route.kt               (sealed Route: Splash/Menu/Game — a navigation concern, not a domain model)
     │   └── TempestNavHost.kt      (owns NavController, wires screen callbacks, §8)
     ├── splash/
     │   └── SplashScreen.kt
