@@ -9,7 +9,7 @@ A study rebuild of Atari's **Tempest** (1981) for Android, written in Kotlin wit
 The tube, the claw, the flipping enemies and the dive between levels are all drawn as vectors on a
 `Canvas` and driven by a single pure function.
 
-Open source under the [MIT licence](LICENSE). **📖 [Read the 18-chapter tutorial](#tutorial)** that
+Open source under the [MIT licence](LICENSE). **📖 [Read the 19-chapter tutorial](#tutorial)** that
 builds this app from an empty project.
 
 > **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with,
@@ -65,8 +65,15 @@ never from the near part of the tube, and their shots can be shot down by yours.
 **The warp is played, not watched** — you dive down the tube keeping full lane control, and spikes
 are the only thing that can kill you on the way.
 
+**Feedback that isn't state** — particle bursts on kills and deaths, camera shake on losing a life,
+and a real `RenderEffect` bloom on API 31+. All of it is driven by *effect values* the reducer emits,
+so nothing decorative lives in `GameState` and a dropped particle can never change a run's outcome.
+
+**Levels don't run out** — past level 99 the tube is generated from a sine-harmonic curve seeded by
+the level number alone, so level 137 draws the same shape on every device and in every test.
+
 Plus: superzapper (2 charges/level), SkillStep start-level selection, persisted high score, a
-spinner-style joystick, sound and haptics.
+spinner-style joystick, gamepad/keyboard support, sound and haptics.
 
 ---
 
@@ -106,7 +113,7 @@ git clone https://github.com/cpinan/Tempest-Jetpack-Compose.git
 cd Tempest-Jetpack-Compose
 
 ./gradlew installDebug          # build + install to a connected device
-./gradlew build                 # compile, lint, and 152 JVM tests
+./gradlew build                 # compile, lint, and 162 JVM tests
 ./gradlew connectedDebugAndroidTest   # 8 instrumented tests (needs a device)
 ```
 
@@ -135,7 +142,7 @@ game progress deterministic instead of a race against wall-clock time.
 [`tutorial.html`](tutorial.html) locally (GitHub shows HTML files as source, so the hosted link is
 the readable one).
 
-An 18-chapter course that builds this app from an empty Android Studio project — each chapter
+A 19-chapter course that builds this app from an empty Android Studio project — each chapter
 written from the real, reviewed code after that phase actually shipped, not from a plan:
 
 | # | Chapter | # | Chapter |
@@ -149,6 +156,7 @@ written from the real, reviewed code after that phase actually shipped, not from
 | 06 | Flipper enemy, collisions, HUD | 15 | Making it actually look like Tempest |
 | 07 | Spikes (baseline, per-lane) | 16 | The tube shoots back |
 | 08 | Warp transition + second web shape | 17 | The control bug you can't see |
+| | | 18 | Making it feel like something |
 
 ## Other documentation
 
@@ -177,8 +185,9 @@ Recorded honestly rather than quietly:
 - **Audio is placeholder** — synthesised `ToneGenerator` tones, not real samples.
 - **Settings don't persist yet.** The screen shows honest read-only notes instead of toggles that
   would silently forget themselves.
-- Attract mode, a top-ten score table, and the deferred visual polish (glow upgrade, particles,
-  screen shake) are unbuilt. See `progress.md`.
+- **Gamepad analog sticks aren't handled.** The D-pad and buttons work; analog axes arrive as
+  generic `MotionEvent`s rather than key events and need separate plumbing.
+- Attract mode and a top-ten score table are unbuilt. See `progress.md`.
 
 ---
 
@@ -192,7 +201,7 @@ If you change gameplay, keep the two rules the codebase runs on: the reducer sta
 and randomness stay *inputs* rather than calls. Both suites should be green before a PR:
 
 ```bash
-./gradlew build                       # 152 JVM tests
+./gradlew build                       # 162 JVM tests
 ./gradlew connectedDebugAndroidTest   # 8 instrumented tests
 ```
 

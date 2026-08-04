@@ -5,8 +5,8 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `README.md`
 
 **Last updated:** 2026-08-04 · **Repo:** published at
 [cpinan/Tempest-Jetpack-Compose](https://github.com/cpinan/Tempest-Jetpack-Compose), MIT, builds
-green (`./gradlew build` passing, 152 JVM + 8 instrumented tests) · **Tutorial:** 18/18 chapters
-written (00-17)
+green (`./gradlew build` passing, 162 JVM + 8 instrumented tests) · **Tutorial:** 19/19 chapters
+written (00-18)
 
 ---
 
@@ -42,6 +42,8 @@ written (00-17)
 | 16 | Reference comparison against the Tempest 2000 disassembly (`mwenge/tempest2k`; the other candidate repo turned out to be a Flippers-only toy and was reported as unusable rather than mined). Caveat carried through every finding: that source is T2K (1994), not the 1981 ROM, so its *behaviour* was adopted and its *tuning numbers* were not. **(a) Enemies shoot back:** new `EnemyBullet` travelling outward (depth increasing -- the opposite sense to the player's `Projectile`, so the two close head-on and either can destroy the other). Constrained as the reference constrains it: one shared fire timer for the whole enemy side rather than per-enemy cooldowns, Flippers/Spikers only, never from the near 38% of the tube, concurrency cap `min(3, level/8)+1`. Deliberate deviation: enemies hold fire until level 3 (reference allows level 1; playing that ended at score 0 in ~6s, and every other threat here is introduced by level). **(b) The warp became playable:** was a dead timer; is now the dive -- full lane control retained (the `Warping` guard on `Drag` was inverted to block only `GameOver`/`Paused`), spikes the sole hazard, struck via an edge-triggered crossing test reading both new and previous depth so it fires exactly once regardless of frame rate. Deleted the old instant spike-on-clear penalty, which took a life with no possible response. `WARP_DURATION_SEC` 1.2s→2.2s. **(c) Enemy behaviour pass:** Flippers climb without deviating and flip only *at the rim*, invulnerable mid-flip (drawn dimmed); Fuseballs ride lane boundaries and are shootable only during the middle 60% of a crossing (drawn faint on a rail, bright mid-crossing); Pulsars climb and take their state from one shared phase clock in `GameState` instead of per-enemy timers, so they flash in unison. Also: one Spiker at a time, enemy speeds scale with tier. One finding needed no work -- spikes already absorbed shots, reported as already-correct rather than quietly claimed | **Sonnet** (not delegated) | 149 JVM + 8 instrumented tests green on a physical Pixel 10 Pro XL. 13 reducer tests encoding previous behaviour were rewritten (9 enemy, 4 warp) -- expectation rewritten, not code repaired, since the behaviour legitimately changed. **The instrumented tests were executed for the first time here** and found three problems no JVM test could: they were already stale (asserted the drag-anywhere legend, dead since the joystick landed); espresso-core 3.6.1 cannot run on Android 17 at all (`NoSuchMethodException: InputManager.getInstance`) so all 8 died before any assertion, fixed by bumping to 3.7.0/1.3.0; and **`GameScreen` can never be idle** (endless `withFrameNanos` loop) so Compose's auto-advancing clock never idles -- both classes now set `mainClock.autoAdvance = false` and advance deliberately, which also made the game-over path an exact 30s of *game* time instead of a flakeable wall-clock timeout. Also fixed a nav test that passed for the wrong reason: it asserted a hardcoded SkillStep level, i.e. leftover DataStore state. A first fix deleting the DataStore file in `@Before` passed once then failed again (DataStore caches in memory and rewrites it); the fix that holds reads the level the Menu displays and asserts Game received *that*. **Difficulty balance is explicitly not claimed as verified** -- the enemy-fire intro level was tuned from one observation of a stationary player dying, not a play session |
 
 | 17 | Controls + opening-difficulty pass, and the first public release. Scoped entirely from play feedback ("it's hard to use the joystick", "let's start the first levels with slow movement for the enemies"). **(a) The joystick had a real frame-rate bug:** `RotaryJoystick`'s loop called `withFrameNanos { }` and *discarded* the frame time, applying a fixed `MAX_DEG_PER_FRAME = 4.5f` per callback. Steering speed was therefore a function of display refresh rate -- 270 deg/sec on a 60Hz panel and **540 deg/sec on the 120Hz Pixel 10 Pro XL this was played on**, roughly 24 lanes per second. Replaced with `MAX_DEG_PER_SEC = 240f` integrated against real `dt` (clamped at 50ms), the same treatment `Tick` has had since Chapter 5. **(b) Anchored deflection:** the stick measured the finger's absolute position in the pad, so touching down near an edge snapped to near-maximum rotation before the finger moved at all. Deflection is now measured from where each gesture *started*, clamped to the pad's middle band so both directions stay reachable -- still a position control (no accumulator drift, which is what the absolute version was introduced to fix), but every touch now starts from a standstill. **(c) Response curve** `scaled * (0.35 + 0.65*scaled)` so small pushes are genuinely slow, applied to the arc/halo drawing too so the readout reports rotation speed rather than raw finger offset; dead zone 0.10→0.08, pad 132→148dp. **(d) Opening speed ramp:** `speedScaleFor` gained `openingSpeedScaleFor(level)` -- level 1 runs the whole cast at 0.55x, ramping linearly to 1.0 at level 9, then the pre-existing +15%/tier scale takes over and the two compose. Movement only; spawn intervals, fire rate and wave size are untouched, so the opening is slower without being emptier. **(e) Codex text corrected** -- it still described pre-Chapter-16 behaviour (Flipper "flips lane to lane", Pulsar "sits still", Fuseball "rolls along the rim") and pre-15b cargo-by-tier; now describes rim-only flips, climbing Pulsars, rail-riding Fuseballs, the by-level intro schedule and enemy fire. **(f) Published:** MIT `LICENSE` (with an explicit trademark note), README rewritten with 4 real screenshots, a hosted tutorial link, a contributing section and a proper Atari credit | **Sonnet** (not delegated) | 152 JVM tests green. 10 existing movement tests failed after the ramp landed -- correctly, since level 1 legitimately moves slower now. Rather than baking `0.55f` into ten assertions, each was pinned to a new `FULL_SPEED_LEVEL` constant so it still asserts the *nominal* per-type speed, and the ramp got 3 dedicated tests of its own (level 1 = 0.55x nominal; monotonic 1 → 5 → 9 reaching exactly nominal; level 17 = nominal x 1.15, proving the opening ramp and the tier scale compose rather than one clobbering the other). Screenshots captured from a real running build on the Pixel 8 Pro API 33 emulator (`$ANDROID_HOME/emulator/emulator` directly -- the `tools/emulator` path is still broken), including a level-35 shot that shows both a non-circle geometry and the second colour set. **The two control changes are not play-verified** -- they were derived from reading the input path, and the frame-rate bug is arithmetic rather than taste, but whether 240 deg/sec and the new curve actually *feel* right needs the same play session everything else here needs |
+
+| 18 | Deferred visual polish (the "Remaining #4" list Phase 14 never came back to) plus the two stretch goals worth doing. **(a) Particles and shake, with zero new `GameState` fields:** `GameEffect` gains `Burst(lane, depth, kind)` and `Shake(intensity)`, emitted from the same points that already emitted a sound -- enemy destroyed, spike shot, every life lost across all four death paths. Decorative state lives in a `VisualFxState` held in the composition, never in `GameState`, because everything in `GameState` is load-bearing (reduced deterministically, asserted, capable of changing whether the player lives) and debris is none of those. `Shake.intensity` is deliberately a 0..1 severity rather than a pixel count -- pixels are a rendering decision the pure domain layer has no business holding. Shards are *derived* from the burst id rather than stored or randomised, so the renderer stays a pure function of what it is handed and only one float per burst crosses a frame boundary. Bursts project through the same `TubeProjection` as everything else, so far-end debris is automatically small and correctly placed. Shake is a `graphicsLayer` transform on the tube alone -- HUD and controls stay nailed down, which is what makes it read as impact rather than as a rendering glitch. **(b) Real bloom on API 31+:** the scene is hoisted into one `@Composable (Modifier) -> Unit` and drawn twice, once through a `BlurEffect` underlay and once crisp, so the two passes cannot drift apart. Below API 31 the Chapter 2 layered-stroke glow is unchanged -- an enhancement, not a second code path. **(c) Warp streaks** stretch from the near rim outward during the dive. **(d) Generated levels past 99** (spec §19): `randomWeb(level)` sums three sine harmonics with a clamped radius, seeded by the level number *alone* so it stays a pure function like every other shape -- level 137 draws the same tube on every device and in every test. The harmonic family is narrow enough that it cannot emit a degenerate outline. **(e) Gamepad/keyboard input:** D-pad steers, A/space fires (press-and-hold), B/X zaps, Start pauses -- routed through the *existing* intents, so there is no second path into the reducer and touch and gamepad cannot diverge. A held direction is integrated in the game loop at the same `MAX_DEG_PER_SEC` the stick uses, not stepped per key event, since auto-repeat rates vary by device and stepping would have reintroduced Chapter 17's bug through a different door. 10 new tests (162 total: 4 on the new effect emissions, 6 on generated shapes) | **Sonnet** (not delegated) | 162 JVM tests green, and **the 8 instrumented tests were run and pass** -- closing the verification debt Phase 17 left open, on a build whose `GameScreen` had changed substantially since. Adding two `GameEffect` variants made the effect `when` non-exhaustive and the compiler named the one site needing an update. The visual work was **measured, not eyeballed**: bloom by comparing haloed vs. crisp captures of the same level, the player-death burst by locating magenta shards radiating from the claw in a recorded frame, and shake by measuring the tube's centroid across a real recorded death -- **15.9px vertical / 21.0px horizontal displacement, against 0.49px / 0.16px over a quiet stretch of the same recording**. Three earlier capture attempts failed and are worth recording rather than hiding: `screencap` round-trips at ~1s while an enemy burst lives 0.45s, so single screenshots can never catch one; an amber-pixel detector counted Flippers as well as debris; and two recordings caught a Game Over screen because a stationary player at level 35 dies before the recorder starts. `screenrecord` at 60fps plus a transient-spike detector is the approach that worked. **Analog gamepad sticks are not handled** -- they arrive as generic `MotionEvent`s rather than key events, and that is stated as a gap rather than glossed |
 
 This completes the 9→13 multi-phase session run: game over/high-score/SkillStep, superzapper, the
 full 5-enemy roster, 7 web shapes with palette recoloring, and audio/haptics all landed in one
@@ -131,7 +133,7 @@ and a genuinely clearable level structure throughout.
 
 ## Remaining
 
-Every numbered phase (0-17) is done and all 18 tutorial chapters are written. What follows is
+Every numbered phase (0-18) is done and all 19 tutorial chapters are written. What follows is
 deliberately-deferred work, ranked. Nothing here blocks anything else.
 
 ### 1. Playtest and balance — needs a human, not a model
@@ -160,12 +162,12 @@ that replaced it are still untested by hand:
 - `waveSizeFor(tier) = min(8 + 3*tier, 30)` was invented, not sourced.
 - The per-tier `+15%` speed scale, capped at tier 4. Arbitrary.
 
-### 1b. Verification debt — cheap, and it is what unblocks the above
+### 1b. Verification debt
 
-- **The 8 instrumented tests have not been run since Phase 17.** `./gradlew connectedDebugAndroidTest`.
-  The legend strings they assert are unchanged, so they should pass, but that is unproven.
+- ~~The 8 instrumented tests have not been run since Phase 17.~~ **Closed in Phase 18** — run and
+  green on the emulator, against a substantially changed `GameScreen`.
 - **The steering fix has never been confirmed on real 120Hz hardware.** The bug only exists above
-  60Hz, so no emulator can demonstrate it fixed — it needs the physical Pixel 10 Pro XL.
+  60Hz, so no emulator can demonstrate it fixed — it needs the physical Pixel 10 Pro XL. Still open.
 
 ### 2. Remaining reference findings (source: `mwenge/tempest2k` disassembly)
 
@@ -190,18 +192,25 @@ The five spokes and Pause shipped. Still only mockups in the artifact:
 - **Top-ten high score table** — a DataStore schema change; `HighScoresScreen` is already shaped
   for it and says so.
 
-### 4. Phase 14's original polish scope, never built
+### 4. Phase 14's original polish scope — **done in Phase 18**
 
-`RenderEffect` glow upgrade for API 31+ (layered-`DrawScope` remains the working fallback), particle
-bursts on enemy/player death, screen shake on capture/death, richer warp visuals. Phase 14 was
-re-scoped in-flight to correctness and readability work after play feedback and this list never
-came back.
+`RenderEffect` glow for API 31+, particle bursts on enemy/player death, screen shake, richer warp
+visuals. All four landed; see the Phase 18 row.
 
-### 5. Phase 16 stretch goals still open (spec §19)
+### 5. Phase 16 stretch goals (spec §19)
 
-Random shapes beyond level 99, external controller input, Hilt migration, OpenGL ES experiment
-(**only** if device profiling shows Canvas is the bottleneck — spec §7.1 is explicit that this is
-not speculative work). Invisible levels 65-80 are already done.
+- ~~Random shapes beyond level 99~~ — **done in Phase 18** (`LevelFactory.randomWeb`).
+- ~~External controller input~~ — **partly done in Phase 18.** D-pad and buttons work. **Analog
+  sticks do not**: they arrive as generic `MotionEvent`s rather than key events, so they need either
+  `Activity.onGenericMotionEvent` or a `pointerInteropFilter`, neither of which fits the current
+  "screens own no Android plumbing" arrangement cleanly. Genuinely open.
+- **Hilt migration** — deliberately not done. Manual DI via `GameViewModel.factory` is ~20 lines and
+  works; the migration is a large refactor with no user-visible change. Reconsider only if the
+  dependency graph grows.
+- **OpenGL ES experiment** — deliberately not done. spec §7.1 is explicit that this is only
+  justified if device profiling shows Canvas is the bottleneck, and no such profiling has been done.
+  Doing it speculatively would be building against the project's own stated rule.
+- Invisible levels 65-80 were already done in Phase 15.
 
 ### 6. Open-source hygiene — new, since the repo went public
 

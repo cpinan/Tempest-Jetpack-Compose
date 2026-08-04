@@ -333,7 +333,7 @@
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
       <div class="rail-meter"><span style="width:47%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">18 / 18 chapters written</div>
+      <div class="rail-count" style="margin-bottom:14px;">19 / 19 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -354,6 +354,7 @@
       <a class="nav-item" data-status="done" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Perspective, shapes &amp; controls</span></a>
       <a class="nav-item" data-status="done" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>The tube shoots back</span></a>
       <a class="nav-item" data-status="done" href="#phase-17"><span class="dot"></span><span><span class="num">17</span>The control bug you can't see</span></a>
+      <a class="nav-item" data-status="done" href="#phase-18"><span class="dot"></span><span><span class="num">18</span>Making it feel like something</span></a>
     </div>
 
     <div class="sidebar-foot">
@@ -3547,6 +3548,199 @@ private fun speedScaleFor(level: Int): Float =
             <li>The speed arc reports the same curve the steering applies.</li>
             <li>Levels 1–8 move slower, ramping to nominal, without spawning fewer enemies.</li>
             <li>Movement tests assert per-type speed constants; the ramp has tests of its own.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="phase" id="phase-18">
+      <div class="phase-head">
+        <div class="phase-eyebrow">
+          <span>Chapter 18</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>Making it feel like something</h2>
+        <p class="phase-goal">Particles, screen shake and real bloom — added without a single new
+          field in <code>GameState</code>. Plus generated levels past 99 and gamepad support.</p>
+      </div>
+
+      <div class="content-col">
+        <h3>Where does decorative state live?</h3>
+        <p>
+          The obvious way to add particles is to put a <code>particles: List&lt;Particle&gt;</code>
+          in <code>GameState</code> and advance it in <code>Tick</code>. It would work. It is also
+          the wrong place, for a reason worth being precise about: everything in
+          <code>GameState</code> is load-bearing. Every field is reduced deterministically, asserted
+          in tests, and capable of changing whether the player lives. Debris is none of those things.
+        </p>
+        <p>
+          Chapter 13 already solved this shape of problem for sound. The reducer doesn't play
+          anything; it emits an <em>effect value</em> naming what happened, and the UI layer decides
+          what that sounds like. Particles are the same problem with a different output device:
+        </p>
+        <pre><code>/**
+ * Something blew up at a place in the tube. The reducer names *what happened and where*, in its
+ * own lane/depth coordinates; the UI decides whether that is particles, a flash or nothing at all.
+ */
+data class Burst(val lane: Int, val depth: Float, val kind: BurstKind) : GameEffect
+
+/**
+ * Ask the camera to shake. [intensity] is a 0..1 severity, deliberately not a pixel count:
+ * pixels are a rendering decision and the reducer has no business knowing the screen size.
+ */
+data class Shake(val intensity: Float) : GameEffect</code></pre>
+        <p class="dim">
+          The <code>intensity</code> comment is the load-bearing one. The moment an effect carries
+          pixels, the pure domain layer has quietly acquired an opinion about screen density.
+        </p>
+        <p>
+          Adding two variants to a sealed interface made <code>GameScreen</code>'s effect
+          <code>when</code> non-exhaustive, and the compiler listed exactly the place that needed
+          updating. That is the same property that has caught every missing enemy branch since
+          Chapter 11 — an exhaustive <code>when</code> over a sealed type is a to-do list the
+          compiler maintains for you.
+        </p>
+
+        <h3>Particles that don't need to be remembered</h3>
+        <p>
+          A burst holds an id, a lane, a depth and an age. It does <strong>not</strong> hold its
+          shards. Their directions are <em>derived</em> from the id:
+        </p>
+        <pre><code>fun shard(index: Int): Pair&lt;Offset, Float&gt; {
+    val jitter = hashUnit(id * 31 + index)
+    val angle = ((index + 0.5f) / shardCount + 0.12f * (jitter - 0.5f)) * TWO_PI
+    val speed = 0.65f + 0.35f * hashUnit(id * 17 + index * 7)
+    return Offset(cos(angle), sin(angle)) to speed
+}</code></pre>
+        <p>
+          Evenly spread, then jittered — which looks scattered without ever leaving the visible gap
+          that pure randomness produces. More importantly, the only per-frame state is one float, and
+          the renderer stays a pure function of what it is handed. Nothing has to be carried between
+          frames, and nothing can desynchronise.
+        </p>
+        <p>
+          Bursts project through the same <code>TubeProjection</code> as lanes, spikes, shots and
+          enemies, so debris from a kill at the far end is automatically small and correctly placed
+          up the tube. The single-source-of-truth projection introduced in Chapter 15 keeps paying
+          for itself.
+        </p>
+        <pre><code>// Ease-out: shards leave fast and coast, which reads as an explosion. Linear reads as a slow
+// expanding ring.
+val travel = (1f - (1f - t) * (1f - t)) * (laneWidth * 1.6f + minDim * 0.02f)
+val alpha = (1f - t) * (1f - t)</code></pre>
+
+        <h3>Shake the tube, not the screen</h3>
+        <p>
+          Screen shake is a layer transform, and <em>what</em> you put it on decides whether it reads
+          as impact or as a bug:
+        </p>
+        <pre><code>val shakeModifier = Modifier
+    .fillMaxSize()
+    .graphicsLayer {
+        val offset = fx.shakeOffset(fxElapsedSec, min(size.width, size.height))
+        translationX = offset.x
+        translationY = offset.y
+    }</code></pre>
+        <p>
+          Only the tube gets it. The HUD, the stick and the buttons stay nailed down. A shaking score
+          readout reads as a rendering glitch; a shaking <em>world</em> reads as being hit. The
+          offset decays on <code>decay²</code> and oscillates on two different frequencies per axis,
+          so it lands as a jolt rather than a circular wobble.
+        </p>
+        <p class="dim">
+          Verified by measurement rather than by eye: across the frames of a real recorded death the
+          tube's centroid moved <strong>15.9px vertically and 21.0px horizontally</strong> before
+          settling, against <strong>0.49px / 0.16px</strong> over a quiet stretch of the same
+          recording.
+        </p>
+
+        <h3>Real bloom, without a second renderer</h3>
+        <p>
+          The glow has been layered strokes — wide-and-faint under narrow-and-bright — since
+          Chapter 2, because <code>BlurMaskFilter</code> didn't resolve against this project's
+          Compose version. <code>RenderEffect</code> does exist on API 31+, and the way to use it
+          without forking the renderer is to draw the same scene twice:
+        </p>
+        <pre><code>val renderTube: @Composable (Modifier) -&gt; Unit = { tubeModifier -&gt; TubeRenderer(/* … */ tubeModifier) }
+
+if (Build.VERSION.SDK_INT &gt;= Build.VERSION_CODES.S) {
+    renderTube(shakeModifier.graphicsLayer {
+        renderEffect = BlurEffect(BLOOM_RADIUS_PX, BLOOM_RADIUS_PX, TileMode.Decal)
+        alpha = BLOOM_ALPHA
+        compositingStrategy = CompositingStrategy.Offscreen
+    })
+}
+renderTube(shakeModifier)</code></pre>
+        <p>
+          Hoisting the scene into one lambda is the point. Two hand-written call sites would drift
+          apart the first time an argument was added to one and not the other. Below API 31 nothing
+          changes — the layered-stroke glow is still the whole effect, so this is an enhancement
+          rather than a second code path to keep in sync.
+        </p>
+
+        <h3>Levels past 99, still without calling Random</h3>
+        <p>
+          The 16 authored geometries cycled forever. Generating shapes past level 99 runs straight
+          into this project's oldest rule — randomness is an <em>input</em>, never a call — so the
+          generator is seeded by the level number and nothing else:
+        </p>
+        <pre><code>fun randomWeb(level: Int): WebShape {
+    val seed = level.toLong() * 2654435761L
+    // …three sine harmonics, amplitudes and phase derived from `seed`…
+    val corners = polarCorners(72) { theta -&gt;
+        val r = 1.0 + ampA * sin(harmonicA * theta + phase) + ampB * sin(harmonicB * theta)
+        r.coerceIn(0.42, 1.0)   // never pinch the tube shut or balloon past the play area
+    }
+    return outlineWeb(corners, STANDARD_LANES, closed = (seed ushr 17) and 0x3L != 0L)
+}</code></pre>
+        <p>
+          Level 137 draws the same tube on every device, every run and every replay of a test. The
+          harmonic family is deliberately narrow: it can produce lobed, pinched and wavy rims that
+          read as genuinely new shapes, but it <em>cannot</em> produce a self-intersecting outline
+          that <code>outlineWeb</code> would sample into nonsense, and the radius clamp guarantees a
+          minimum tube width whatever the coefficients.
+        </p>
+        <p class="dim">
+          The test worth stealing here isn't "does it generate a shape". It's <em>"calling it twice
+          returns the same thing"</em> — the one that fails the instant someone reaches for
+          <code>Random</code> inside a generator.
+        </p>
+
+        <h3>A second input device, but not a second input path</h3>
+        <p>
+          Gamepad support is small because the intents already existed:
+        </p>
+        <pre><code>Key.DirectionLeft, Key.A -&gt; { padDirection = if (pressed) -1f else 0f; true }
+Key.ButtonA, Key.Spacebar -&gt; { onIntent(if (pressed) FireDown else FireUp); true }
+Key.ButtonB, Key.ButtonX  -&gt; { if (pressed) onIntent(ZapperPressed(Random.nextInt())); true }
+Key.ButtonStart, Key.P    -&gt; { if (pressed) onIntent(TogglePause); true }</code></pre>
+        <p>
+          There is no second way into the reducer, so touch and gamepad cannot diverge in behaviour.
+          The one non-obvious part is steering: a held D-pad direction is a <em>velocity</em>, so it
+          is integrated in the game loop at the same <code>MAX_DEG_PER_SEC</code> the stick uses —
+          <strong>not</strong> stepped per key event. Key auto-repeat rates differ by device, and
+          stepping per event would have reintroduced Chapter 17's bug through a different door.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>162 JVM tests (from 152) and 8 instrumented tests green on the emulator. The visual
+          work was confirmed on a real running build, not asserted: bloom by comparing haloed and
+          crisp captures of the same level, the player-death burst by finding magenta shards
+          radiating from the claw in a recorded frame, and shake by measuring the tube's centroid
+          displacement against a quiet baseline. Difficulty balance remains explicitly unverified —
+          nothing in this chapter changes it.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Kills, deaths and spike hits throw debris, driven by effect values rather than by
+              new fields in <code>GameState</code>.</li>
+            <li>Losing a life shakes the tube and nothing else.</li>
+            <li>API 31+ gets a real blur; older devices are unchanged and still look right.</li>
+            <li>Levels past 99 generate shapes that are a pure function of the level number.</li>
+            <li>A gamepad plays the game through exactly the same intents as the touchscreen.</li>
           </ul>
         </div>
       </div>
