@@ -5,8 +5,8 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `README.md`
 
 **Last updated:** 2026-08-04 · **Repo:** published at
 [cpinan/Tempest-Jetpack-Compose](https://github.com/cpinan/Tempest-Jetpack-Compose), MIT, builds
-green (`./gradlew build` passing, 152 JVM + 8 instrumented tests) · **Tutorial:** 17/17 chapters
-written
+green (`./gradlew build` passing, 152 JVM + 8 instrumented tests) · **Tutorial:** 18/18 chapters
+written (00-17)
 
 ---
 
@@ -131,13 +131,24 @@ and a genuinely clearable level structure throughout.
 
 ## Remaining
 
-Every numbered phase (0-16) is done and all 17 tutorial chapters are written. What follows is
+Every numbered phase (0-17) is done and all 18 tutorial chapters are written. What follows is
 deliberately-deferred work, ranked. Nothing here blocks anything else.
 
 ### 1. Playtest and balance — needs a human, not a model
 
 The single highest-value item, and the one that can't be delegated. Nothing in the current build has
-been balanced by an actual play session. Specifically unverified:
+been balanced by an actual play session.
+
+**New in Phase 17 and never played at all** — these fixed a genuine frame-rate bug, but the numbers
+that replaced it are still untested by hand:
+
+- `MAX_DEG_PER_SEC = 240f` (`RotaryJoystick.kt`). The old value was frame-rate dependent and ran at
+  ~540 deg/sec on a 120Hz phone; 240 is a considered guess, not a measured one.
+- `responseCurve` (`scaled * (0.35 + 0.65*scaled)`) and `DEAD_ZONE = 0.08f`, same file.
+- `OPENING_SPEED_SCALE = 0.55f` / `FULL_SPEED_LEVEL = 9` (`GameReducer.kt`). Is level 1 gentle or
+  sluggish? Nobody has played it.
+
+**Older guesses, still unmeasured:**
 
 - `ENEMY_FIRE_INTRO_LEVEL = 3` was chosen from **one** observation of a stationary player dying at
   score 0 in ~6s. It is a guess, not a tuned value.
@@ -145,8 +156,16 @@ been balanced by an actual play session. Specifically unverified:
   concurrency cap are the reference's shape with our numbers.
 - Fuseball rail-invulnerability (shootable only during the middle 60% of a crossing) is authentic
   but may be frustrating in practice — it was never played against.
+- `WARP_DURATION_SEC = 2.2f` — is it enough time to react during the dive?
 - `waveSizeFor(tier) = min(8 + 3*tier, 30)` was invented, not sourced.
-- `speedScaleFor` ramps 15% per tier, capped at tier 4. Arbitrary.
+- The per-tier `+15%` speed scale, capped at tier 4. Arbitrary.
+
+### 1b. Verification debt — cheap, and it is what unblocks the above
+
+- **The 8 instrumented tests have not been run since Phase 17.** `./gradlew connectedDebugAndroidTest`.
+  The legend strings they assert are unchanged, so they should pass, but that is unproven.
+- **The steering fix has never been confirmed on real 120Hz hardware.** The bug only exists above
+  60Hz, so no emulator can demonstrate it fixed — it needs the physical Pixel 10 Pro XL.
 
 ### 2. Remaining reference findings (source: `mwenge/tempest2k` disassembly)
 
@@ -183,6 +202,13 @@ came back.
 Random shapes beyond level 99, external controller input, Hilt migration, OpenGL ES experiment
 (**only** if device profiling shows Canvas is the bottleneck — spec §7.1 is explicit that this is
 not speculative work). Invisible levels 65-80 are already done.
+
+### 6. Open-source hygiene — new, since the repo went public
+
+- **No CI.** A GitHub Actions workflow running `./gradlew build` on push/PR is ~20 lines and would
+  stop a broken main from ever landing.
+- Screenshots in the README are emulator captures; physical-device shots would look better.
+- No issue/PR templates, no tagged release, no downloadable APK.
 
 ---
 

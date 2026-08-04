@@ -10,3 +10,6 @@
 local.properties
 /app/build
 .kotlin/
+
+# Reference material for study only -- not distributed with this project.
+game_references/

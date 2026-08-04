@@ -333,7 +333,7 @@
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
       <div class="rail-meter"><span style="width:47%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">8 / 17 chapters written</div>
+      <div class="rail-count" style="margin-bottom:14px;">18 / 18 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -353,6 +353,7 @@
       <a class="nav-item" data-status="done" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
       <a class="nav-item" data-status="done" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Perspective, shapes &amp; controls</span></a>
       <a class="nav-item" data-status="done" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>The tube shoots back</span></a>
+      <a class="nav-item" data-status="done" href="#phase-17"><span class="dot"></span><span><span class="num">17</span>The control bug you can't see</span></a>
     </div>
 
     <div class="sidebar-foot">
@@ -3335,6 +3336,217 @@ assertEquals(shownLevel, route.startLevel)   // Game gets what the Menu was show
             <li>Flipper, Fuseball and Pulsar behave as the reference describes, with their
               invulnerability states legible on screen.</li>
             <li>The instrumented tests have actually been executed, not merely compiled.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="phase" id="phase-17">
+      <div class="phase-head">
+        <div class="phase-eyebrow">
+          <span>Chapter 17</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>The control bug you can't see</h2>
+        <p class="phase-goal">"It's hard to use the joystick" turned out to be a frame-rate bug that
+          is invisible on every emulator, plus two design mistakes underneath it. And the opening
+          levels finally slow down.</p>
+      </div>
+
+      <div class="content-col">
+        <h3>A complaint is a symptom, not a diagnosis</h3>
+        <p>
+          The feedback was two sentences: the joystick is hard to use, and the first levels should
+          start slower. The second is a tuning request. The first sounded like one too — lower
+          <code>MAX_DEG_PER_FRAME</code> and move on. Reading the input path first is what turned it
+          into a real bug report.
+        </p>
+        <pre><code>// The old steering loop
+LaunchedEffect(Unit) {
+    while (isActive) {
+        withFrameNanos { }              // &lt;-- frame time requested, then thrown away
+        val d = deflection
+        if (abs(d) &gt; DEAD_ZONE) {
+            val scaled = (abs(d) - DEAD_ZONE) / (1f - DEAD_ZONE)
+            onSteer(sign(d) * scaled * MAX_DEG_PER_FRAME)
+        }
+    }
+}</code></pre>
+        <p>
+          <code>withFrameNanos</code> hands you the frame's timestamp. This code called it purely as
+          a "wait for the next frame" primitive and discarded the value, then applied a fixed
+          <strong>4.5 degrees per frame</strong>. That makes rotation speed a function of the
+          display's refresh rate:
+        </p>
+        <table>
+          <tr><th>Display</th><th>Rotation</th><th>On a 16-lane web</th></tr>
+          <tr><td>60Hz (every emulator here)</td><td>270 deg/sec</td><td>~12 lanes/sec</td></tr>
+          <tr><td>120Hz (the phone it was played on)</td><td><strong>540 deg/sec</strong></td><td><strong>~24 lanes/sec</strong></td></tr>
+        </table>
+        <p>
+          Twenty-four lanes a second is a claw that teleports. The control wasn't badly tuned, it was
+          running at double its designed speed on the only hardware anyone had actually played it on
+          — and it would have looked completely fine in every screenshot and every emulator session.
+        </p>
+        <p class="dim">
+          The project already knew this lesson. <code>Tick</code> has computed a real
+          <code>dt</code> since Chapter 5 precisely so gameplay doesn't run at different speeds on
+          different phones. The joystick was written later, in a different file, and quietly opted
+          out. <strong>Every <code>withFrameNanos</code> loop needs the same discipline</strong>, not
+          just the one labelled "game loop".
+        </p>
+        <pre><code>private const val MAX_DEG_PER_SEC = 240f
+private const val MAX_FRAME_SEC = 0.05f   // clamp a resumed app / GC pause, same as Tick does
+
+var lastFrameNanos = 0L
+while (isActive) {
+    val now = withFrameNanos { it }       // take the value this time
+    val dtSec = if (lastFrameNanos == 0L) 0f
+                else ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, MAX_FRAME_SEC)
+    lastFrameNanos = now
+    // …
+    onSteer(sign(d) * responseCurve(scaled) * MAX_DEG_PER_SEC * dtSec)
+}</code></pre>
+        <p class="dim">
+          Note <code>withFrameNanos { it }</code> — returning the value out of the callback lets the
+          work happen outside the frame callback rather than inside it.
+        </p>
+
+        <h3>The second mistake: the stick started at full speed</h3>
+        <p>
+          Chapter 15 replaced an accumulating stick with one that read the finger's
+          <em>absolute position</em> in the pad, for a good reason: with an accumulator, the knob
+          stopped corresponding to where the thumb was, so small corrections did nothing until the
+          accumulator caught up. But absolute position has its own failure, visible the moment you
+          look for it:
+        </p>
+        <pre><code>val down = awaitFirstDown()
+deflection = ((down.position.x - centerX) / travel).coerceIn(-1f, 1f)  // instant, before any movement</code></pre>
+        <p>
+          Press near the pad's edge and you are at near-maximum rotation on the first frame, having
+          moved your thumb zero pixels. Every touch was a lottery.
+        </p>
+        <p>
+          The fix keeps the property that mattered and drops the one that didn't: measure deflection
+          from <strong>where each gesture started</strong>, not from the pad's centre.
+        </p>
+        <pre><code>val down = awaitFirstDown()
+val anchorX = down.position.x.coerceIn(
+    size.width * ANCHOR_MIN_FRACTION,   // 0.20
+    size.width * ANCHOR_MAX_FRACTION,   // 0.80
+)
+deflection = ((down.position.x - anchorX) / travel).coerceIn(-1f, 1f)</code></pre>
+        <p>
+          It is still a position control, so there's no accumulator to drift. But every touch now
+          begins at a standstill. The anchor is clamped to the pad's middle band so that jabbing the
+          far edge doesn't make one direction unreachable for that whole gesture.
+        </p>
+
+        <h3>The third: one sensitivity for two different jobs</h3>
+        <p>
+          A linear mapping gives the same degrees-per-pixel everywhere, but steering does two jobs —
+          nudging one lane over, and swinging halfway around the tube. A curve lets both feel right:
+        </p>
+        <pre><code>private fun responseCurve(scaled: Float): Float = scaled * (0.35f + 0.65f * scaled)</code></pre>
+        <p>
+          Half-pushed is about a third speed; fully pushed is still full speed. The detail worth
+          copying is that the <em>drawing</em> runs the same curve:
+        </p>
+        <pre><code>val magnitude = if (active) responseCurve((abs(deflection) - DEAD_ZONE) / (1f - DEAD_ZONE)) else 0f</code></pre>
+        <p class="dim">
+          Otherwise the speed arc reports raw finger offset while the claw moves at curve speed, and
+          a half-pushed stick <em>looks</em> twice as fast as it turns. A feedback widget that
+          disagrees with the thing it reports on is worse than no widget.
+        </p>
+
+        <h3>Slowing the opening without emptying it</h3>
+        <p>
+          The arcade introduces enemy <em>types</em> gradually — Chapter 15b implemented that
+          schedule — but every type it has already introduced moves at full speed from level 1. On a
+          touchscreen with a substitute control, that leaves no room to learn the stick.
+        </p>
+        <pre><code>private const val OPENING_SPEED_SCALE = 0.55f
+private const val FULL_SPEED_LEVEL = 9
+
+private fun openingSpeedScaleFor(level: Int): Float = when {
+    level &lt;= 1 -&gt; OPENING_SPEED_SCALE
+    level &gt;= FULL_SPEED_LEVEL -&gt; 1f
+    else -&gt; OPENING_SPEED_SCALE +
+        (1f - OPENING_SPEED_SCALE) * (level - 1) / (FULL_SPEED_LEVEL - 1).toFloat()
+}
+
+/** Enemy speeds ease in over the opening levels, then ramp with difficulty tier from there. */
+private fun speedScaleFor(level: Int): Float =
+    openingSpeedScaleFor(level) * (1f + 0.15f * LevelFactory.difficultyTierFor(level).coerceAtMost(4))</code></pre>
+        <p>
+          Two things about the shape of this. It <strong>multiplies</strong> the existing per-tier
+          scale rather than replacing it, so the two compose and the late game is untouched. And it
+          scales <em>movement only</em> — spawn intervals, fire rate and wave size are all left
+          alone, so level 1 is slower without being emptier. Slowing everything is how you make an
+          opening level boring instead of gentle.
+        </p>
+
+        <h3>Ten failing tests, and the wrong way to fix them</h3>
+        <p>
+          The ramp immediately broke ten tests shaped like this one:
+        </p>
+        <pre><code>assertEquals(0.5f + flipperSpeed * dtSec, (result.enemies[0] as Enemy.Flipper).depth, 0.001f)</code></pre>
+        <p>
+          They failed <em>correctly</em> — level 1 genuinely does move slower now. The tempting fix
+          is to multiply ten expectations by <code>0.55f</code>. That bakes a tuning constant into
+          ten assertions, so the next balance change breaks all ten again, and each one now tests two
+          things at once.
+        </p>
+        <p>
+          Instead, each test was pinned to the level where the ramp is spent, so it still asserts the
+          nominal per-type constant and nothing else:
+        </p>
+        <pre><code>val initial = GameState(
+    web = web,
+    enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+    level = FULL_SPEED_LEVEL,     // assert the speed constant, not the ramp
+)</code></pre>
+        <p>
+          The ramp then gets its own three tests, with a helper so each reads as one claim:
+        </p>
+        <pre><code>@Test fun `Level 1 enemies climb at the opening speed scale, not the full per-type speed`()
+@Test fun `The opening speed ramp rises with level and reaches full speed at FULL_SPEED_LEVEL`()
+@Test fun `Past FULL_SPEED_LEVEL the tier scale takes over and keeps raising speed`()</code></pre>
+        <p class="dim">
+          That third one is the one that would have caught a real mistake: it asserts level 17 climbs
+          at exactly <code>nominal × 1.15</code>, proving the opening ramp and the tier scale
+          multiply rather than one silently clobbering the other.
+        </p>
+
+        <h3>Documentation rots quietly</h3>
+        <p>
+          The in-game Enemy Codex still said the Flipper "flips lane to lane", the Pulsar "sits
+          still", and the Fuseball "rolls along the rim". All three were true — before Chapter 16
+          changed every one of those behaviours. Nothing failed, because prose isn't compiled.
+        </p>
+        <p class="dim">
+          It surfaced only because the codex was about to be screenshotted for a public README. Text
+          that describes behaviour is as much a consumer of that behaviour as any test, and it has no
+          type system. Worth re-reading whenever the thing it describes changes.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>152 JVM tests green, up from 149. Screenshots captured from a real running build.
+          The frame-rate fix is arithmetic and is not in question — but whether 240 deg/sec and the
+          new response curve actually <em>feel</em> right is explicitly <em>not</em> claimed as
+          verified: they were derived from reading the input path, not from playing against them.
+          Same for whether 0.55× makes level 1 gentle or sluggish.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Steering speed is identical on a 60Hz and a 120Hz display.</li>
+            <li>Every touch on the stick starts from a standstill, wherever it lands.</li>
+            <li>The speed arc reports the same curve the steering applies.</li>
+            <li>Levels 1–8 move slower, ramping to nominal, without spawning fewer enemies.</li>
+            <li>Movement tests assert per-type speed constants; the ramp has tests of its own.</li>
           </ul>
         </div>
       </div>
