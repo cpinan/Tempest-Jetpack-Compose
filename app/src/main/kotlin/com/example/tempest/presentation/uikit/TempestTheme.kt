@@ -31,11 +31,20 @@ object TempestColors {
     val Orange = Color(0xFFFF8A3D)
     val TealBright = Color(0xFF4DFFD1)
 
-    /** Tube (lane lines/border/center-dot) color per `LevelFactory.paletteIndexFor(level)` --
-     * spec.md §4/§9.2's repeat-cycle recoloring, so level 17 reads as visually distinct from level
-     * 1 even when it reuses level 1's shape. Does NOT affect spikes/projectiles/enemies/player --
-     * those keep their fixed per-type colors regardless of level. */
-    val TubePalette: List<Color> = listOf(Cyan, Violet, Orange, TealBright)
+    val Blue = Color(0xFF4C7BFF)
+    val Red = Color(0xFFFF4B4B)
+    val Yellow = Color(0xFFFFE14D)
+
+    /**
+     * Tube color per completed 16-level set, following the arcade's documented progression:
+     * levels 1-16 blue, 17-32 red, 33-48 yellow, 49-64 cyan, 65-80 *invisible* (handled separately
+     * in TubeRenderer -- the web isn't drawn at all), 81+ green, after which it repeats.
+     *
+     * Only the tube's own lines/rim take this color. Spikes, shots, enemies and the player keep
+     * their fixed per-type colors at every level, so the cast stays readable when the walls change
+     * hue -- or disappear entirely.
+     */
+    val TubePalette: List<Color> = listOf(Blue, Red, Yellow, Cyan, Cyan, Green)
 }
 
 private val TempestDarkColorScheme = darkColorScheme(

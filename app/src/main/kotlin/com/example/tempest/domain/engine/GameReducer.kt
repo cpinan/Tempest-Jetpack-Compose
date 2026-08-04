@@ -38,6 +38,11 @@ private const val PULSAR_SCORE = 200
 private const val TANKER_SPEED = 0.15f            // depth/sec -- "slowly advances"
 private const val TANKER_SPAWN_INTERVAL_SEC = 6f
 private const val TANKER_SCORE = 100
+private const val LEVEL_CLEAR_SCORE_PER_LEVEL = 1000
+private const val SUPERZAPPER_FULL_CLEAR_SCORE_PER_ENEMY = 50
+private const val SUPERZAPPER_RANDOM_KILL_SCORE = 100
+private const val EXTRA_LIFE_SCORE_THRESHOLD = 10_000
+private const val MAX_LIVES = 6
 
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
@@ -66,6 +71,16 @@ object GameReducer {
         is Enemy.Pulsar -> PULSAR_SCORE
         is Enemy.Tanker -> TANKER_SCORE
     }
+
+    /** How many extra lives score crossing EXTRA_LIFE_SCORE_THRESHOLD-pt multiples earns between
+     * oldScore and newScore (spec.md §13) -- e.g. 9,900 -> 10,100 earns exactly 1, not one life per
+     * point crossed, and 9,900 -> 20,100 earns 2 in one jump. Pure function of both scores so it
+     * works identically whether the score changed via the Tick pipeline's enemy/spike/warp-clear
+     * scoring or a superzapper bonus -- callers still need to cap the result themselves
+     * (MAX_LIVES), since the right cap-or-not behavior differs by call site (Tick suppresses the
+     * award entirely on the tick that ends the game). */
+    private fun extraLivesEarned(oldScore: Int, newScore: Int): Int =
+        (newScore / EXTRA_LIFE_SCORE_THRESHOLD) - (oldScore / EXTRA_LIFE_SCORE_THRESHOLD)
 
     /** Sound played when an enemy is destroyed (spec.md §14) -- same exhaustive per-type dispatch
      * pattern as scoreFor(), extend both together when a new Enemy subtype is added. */
@@ -226,14 +241,26 @@ object GameReducer {
                 if (state.status != GameStatus.Playing) {
                     state to emptyList()
                 } else when (state.zapperCharges) {
-                    2 -> state.copy(enemies = emptyList(), zapperCharges = 1) to listOf(GameEffect.ZapperFiredAll)
+                    // Full-clear use: 50 pts per enemy actually cleared (spec.md §13) -- 0 if the
+                    // field was already empty, never a flat bonus for just pressing the button.
+                    2 -> {
+                        val newScore = state.score + state.enemies.size * SUPERZAPPER_FULL_CLEAR_SCORE_PER_ENEMY
+                        val newLives = (state.lives + extraLivesEarned(state.score, newScore)).coerceAtMost(MAX_LIVES)
+                        state.copy(enemies = emptyList(), zapperCharges = 1, score = newScore, lives = newLives) to
+                            listOf(GameEffect.ZapperFiredAll)
+                    }
+                    // Random-kill use: flat 100 pts (spec.md §13) for using the charge, same amount
+                    // whether or not there was an enemy on the field to actually remove.
                     1 -> {
+                        val newScore = state.score + SUPERZAPPER_RANDOM_KILL_SCORE
+                        val newLives = (state.lives + extraLivesEarned(state.score, newScore)).coerceAtMost(MAX_LIVES)
                         if (state.enemies.isEmpty()) {
-                            state.copy(zapperCharges = 0) to listOf(GameEffect.ZapperFiredRandom)
+                            state.copy(zapperCharges = 0, score = newScore, lives = newLives) to listOf(GameEffect.ZapperFiredRandom)
                         } else {
                             val victimIndex = intent.randomSeed.mod(state.enemies.size)
                             val remainingEnemies = state.enemies.filterIndexed { index, _ -> index != victimIndex }
-                            state.copy(enemies = remainingEnemies, zapperCharges = 0) to listOf(GameEffect.ZapperFiredRandom)
+                            state.copy(enemies = remainingEnemies, zapperCharges = 0, score = newScore, lives = newLives) to
+                                listOf(GameEffect.ZapperFiredRandom)
                         }
                     }
                     else -> state to emptyList()
@@ -564,7 +591,7 @@ object GameReducer {
                     }
                     val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }
 
-                    val finalScore = state.score + scoreGain + spikeScoreGain
+                    var finalScore = state.score + scoreGain + spikeScoreGain
 
                     // 8. Capture: Flipper captures on an exact-lane rim contact; Fuseball is "unsafe to
                     //    be near even off your exact lane" (spec.md §3), so its capture radius is wider
@@ -618,6 +645,12 @@ object GameReducer {
                     var warpTimer = 0f
                     if (finalStatus == GameStatus.Playing && enemiesAfterCapture.isEmpty() &&
                         enemiesSpawnedThisLevel > 0 && waveEnemiesRemaining <= 0) {
+                        // Level (warp) cleared: 1000 x the level just cleared (spec.md §13). Awarded
+                        // for the field-clear event itself, so it still applies even if the
+                        // spike-on-warp check below then costs a life or ends the game -- those are
+                        // a separate penalty for a hazard active at the moment of transition, not a
+                        // reversal of having cleared the level.
+                        finalScore += LEVEL_CLEAR_SCORE_PER_LEVEL * state.level
                         val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
                         if (currentLaneSpike >= SPIKE_DEATH_THRESHOLD) {
                             finalLives = (finalLives - 1).coerceAtLeast(0)
@@ -632,6 +665,17 @@ object GameReducer {
                             finalStatus = GameStatus.Warping
                             warpTimer = WARP_DURATION_SEC
                             tickEffects += GameEffect.PlaySound(SoundId.LevelClear)
+                        }
+                    }
+
+                    // Extra life every EXTRA_LIFE_SCORE_THRESHOLD pts, capped at MAX_LIVES held
+                    // (spec.md §13). Skipped entirely on a tick that ends the game -- earning a life
+                    // on the exact tick that also brings lives to 0 would leave a contradictory
+                    // "GameOver with a freshly-awarded life" state.
+                    if (finalStatus != GameStatus.GameOver) {
+                        val earned = extraLivesEarned(state.score, finalScore)
+                        if (earned > 0) {
+                            finalLives = (finalLives + earned).coerceAtMost(MAX_LIVES)
                         }
                     }
 

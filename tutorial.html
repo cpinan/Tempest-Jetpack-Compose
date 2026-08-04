@@ -351,7 +351,7 @@
       <a class="nav-item" data-status="done" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
       <a class="nav-item" data-status="done" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
       <a class="nav-item" data-status="done" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Testing pass</span></a>
+      <a class="nav-item" data-status="done" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Perspective, shapes &amp; controls</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>Stretch goals</span></a>
     </div>
 
@@ -2965,11 +2965,198 @@ val tubeColor = TempestColors.TubePalette[paletteIndex.mod(TempestColors.TubePal
 
     <section class="phase" id="phase-15">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 15</span><span class="status-chip upcoming">upcoming</span></div>
-        <h2>Testing pass</h2>
-        <p class="phase-goal">Backfilling reducer/nav coverage across everything built so far.</p>
+        <div class="phase-eyebrow">
+          <span>Chapter 15</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>Making it actually look like Tempest</h2>
+        <p class="phase-goal">A real pseudo-3D tube, lanes as wedges, the arcade's 16 geometries,
+          a spinner-style stick — and the four scoring rules that were specified in Chapter 1 and
+          never written.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 15.</div></div>
+
+      <div class="content-col">
+        <h3>The report was "it feels 2D", and that was exactly right</h3>
+        <p>
+          Since Chapter 3 the renderer had projected every lane to <em>one shared center point</em>.
+          That is a pinwheel, not a tunnel. Reference screenshots of the cabinet make the real
+          structure obvious: there is a <strong>small far ring near a vanishing point</strong> and a
+          <strong>large near rim</strong> where the player sits, and the lane lines are the
+          <em>walls</em> connecting corresponding vertices of the two.
+        </p>
+        <pre><code>private const val Z_NEAR = 1f
+private const val Z_FAR  = 8f
+
+// Classic 1/z foreshortening: 1.0 at the near rim, 1/8 at the far end.
+private fun perspectiveScale(depth: Float): Float =
+    Z_NEAR / (Z_NEAR + (1f - depth.coerceIn(0f, 1f)) * (Z_FAR - Z_NEAR))</code></pre>
+        <p>
+          The non-linearity matters more than the projection itself. A linear interpolation between
+          "far" and "near" reads as a flat zoom; <code>1/z</code> makes an enemy crawl while it's
+          distant and then rush the last stretch, which is the thing that actually feels like depth.
+        </p>
+
+        <h3>A lane is a wedge, not a spoke</h3>
+        <p>
+          The second structural error was subtler and mattered just as much. Entities were drawn as
+          small marks centred on a single rim <em>vertex</em>. In the arcade, lane <code>i</code> is
+          the quad <em>between</em> vertex <code>i</code> and vertex <code>i+1</code>, and the claw
+          <strong>straddles that whole wedge</strong>; a Flipper is an X drawn across one.
+        </p>
+        <pre><code>/** The two rim vertices bounding lane i's wedge. Closed webs wrap; open ones reuse
+ *  the last real segment rather than wrapping across the gap. */
+private fun laneCorners(lane: Int): Pair&lt;Offset, Offset&gt; {
+    val n = web.vertices.size
+    return if (web.closed) {
+        web.vertices[lane] to web.vertices[(lane + 1).mod(n)]
+    } else {
+        val a = lane.coerceIn(0, n - 2)
+        web.vertices[a] to web.vertices[a + 1]
+    }
+}</code></pre>
+        <p class="dim">
+          None of this touched the reducer. Gameplay has been lane-<em>index</em> based since
+          Chapter 4 and has never known a vertex position, so "which wedge does index 7 mean" is
+          purely a rendering decision — the payoff for a boundary drawn correctly eleven chapters
+          earlier.
+        </p>
+
+        <h3>Sizing bug: the claw built from a second depth</h3>
+        <p>
+          The first attempt drew the claw by projecting the lane at depth <code>1.0</code> and again
+          at <code>0.88</code>, treating the gap as prong length. It rendered as an enormous spike
+          lancing up the tube. The arithmetic explains why: with <code>Z_FAR = 8</code>, depth
+          0.88 already sits <em>roughly halfway to the vanishing point</em>. Foreshortening near the
+          rim is far too aggressive for "a slightly shallower depth" to mean "a slightly shorter
+          shape". The fix is to build the claw in screen space from the rim corners, sized off the
+          lane's own width — and then clamp it:
+        </p>
+        <pre><code>val prong = (laneW * 0.42f).coerceAtMost(maxProng)   // maxProng ≈ 5.5% of the min screen dimension</code></pre>
+
+        <h3>The 16 geometries, and why the old square was wrong</h3>
+        <p>
+          The level roster was built as <code>circleWeb(sides = 4)</code> for "Square" and
+          <code>circleWeb(sides = 3)</code> for "Triangle" — which produces a literal four-lane and
+          three-lane web. The arcade does the opposite: <strong>every level keeps a high, roughly
+          constant lane count</strong>, and only the outline changes. Four gigantic wedges also fed
+          straight into the sizing bug above, since entity width scales with lane width — the
+          "player looks too big" report and the "some levels look bad" report had one shared cause.
+        </p>
+        <p>
+          The fix is a generator that samples any outline into a chosen number of lanes by arc
+          length:
+        </p>
+        <pre><code>fun outlineWeb(corners: List&lt;Offset&gt;, lanes: Int, closed: Boolean = true): WebShape {
+    // Walk the perimeter, dropping `lanes` vertices at equal arc length, then normalize so
+    // the furthest vertex sits at radius 1f -- every shape ends up the same on-screen size.
+}</code></pre>
+        <p>
+          With that in place the roster becomes the arcade's documented sixteen, in order: Circle,
+          Square, Plus, Bow-tie, Cross, Triangle, Clover, V, Steps, U, Flat line, Heart, Star, W,
+          Fan, Figure-8. Ten are <em>closed tubes</em> you can orbit forever; six are <em>open
+          fields</em> with hard endpoints that can corner you — a real tactical split that
+          <code>WebShape.closed</code> has driven since Chapter 4. Curved silhouettes are far easier
+          to state as an equation than a typed corner list:
+        </p>
+        <pre><code>fun cloverCorners(): List&lt;Offset&gt; = polarCorners(64) { t -&gt; 0.45 + 0.55 * abs(cos(2 * t)) }
+fun infinityCorners(): List&lt;Offset&gt; = polarCorners(64) { t -&gt; 0.25 + 0.75 * sqrt(abs(cos(2 * t))) }</code></pre>
+
+        <h3>A test that had to be rewritten, not repaired</h3>
+        <p>
+          Chapter 12's roster test asserted that all seven shapes had distinct
+          <code>(closed, vertexCount)</code> signatures. That test now <em>should</em> fail: making
+          every level carry ~16 lanes is the entire point, so vertex count can no longer identify a
+          shape. It was replaced with one that compares actual vertex geometry, plus two new
+          guards that encode the bugs this chapter fixed:
+        </p>
+        <pre><code>@Test fun `every level's web carries a playable lane count, never a 3-or-4-lane web`()
+@Test fun `the roster mixes closed tubes and open fields the way the arcade's 16 shapes do`()</code></pre>
+        <p class="dim">
+          Worth being explicit about the difference: a test that breaks because behaviour
+          legitimately changed gets its <em>expectation</em> rewritten. A test that breaks because
+          the code broke gets the <em>code</em> fixed. Conflating those is how a suite quietly stops
+          meaning anything.
+        </p>
+
+        <h3>Colour sets and the invisible levels</h3>
+        <p>
+          The arcade recolours the tube every completed set of sixteen — blue, red, yellow, cyan,
+          then <em>invisible</em>, then green. <code>paletteIndexFor(level)</code> already existed;
+          it just needed the real colours behind it, and one predicate:
+        </p>
+        <pre><code>/** Levels 65-80: the web isn't drawn at all. A *rendering* predicate only -- no
+ *  gameplay branch depends on it, which is why it can be this simple. */
+fun isInvisibleLevel(level: Int): Boolean = paletteIndexFor(level) == 4</code></pre>
+        <p>
+          <code>TubeRenderer</code> skips the walls and both rings when it's set; spikes, enemies,
+          shots and the claw still render, and every rule is unchanged. A whole marquee mechanic for
+          one boolean and an <code>if</code> — because the layer boundaries were already right.
+        </p>
+
+        <h3>The controls: a velocity device, not a position device</h3>
+        <p>
+          Drag-to-steer was reported as "odd", and the reason is a genuine category error. The
+          cabinet's spinner is a <strong>velocity</strong> control: spin it and the claw keeps
+          moving. A drag gesture is a <strong>position</strong> control — your finger has to keep
+          travelling for the claw to keep moving, and it runs out of screen.
+          <code>RotaryJoystick</code> holds a deflection instead and emits one small delta per
+          frame while held, forwarded as the same <code>Drag</code> intent the reducer already took.
+        </p>
+        <p>
+          The first version accumulated drag distance and still felt wrong — the knob stopped
+          corresponding to where the thumb actually was, so small corrections did nothing until the
+          accumulator caught up. Tracking the finger's <em>absolute</em> position inside the pad
+          fixed it. It also got real feedback, since a control with no indication reads as broken:
+          a dead-zone ring, direction chevrons that light on the side you're pushing, and an arc
+          whose length is the current rotation speed.
+        </p>
+
+        <h3>Four scoring rules that were specified and never written</h3>
+        <p>
+          Auditing spec §13 against the reducer turned up four rules with no implementation at all:
+          the level-clear bonus (1000 × level), both superzapper bonuses (50 per enemy cleared; a
+          flat 100 for the random kill), and extra lives every 10,000 points capped at six. The
+          extra-life rule is the one with a genuine edge case:
+        </p>
+        <pre><code>private fun extraLivesEarned(oldScore: Int, newScore: Int): Int =
+    (newScore / EXTRA_LIFE_SCORE_THRESHOLD) - (oldScore / EXTRA_LIFE_SCORE_THRESHOLD)</code></pre>
+        <p>
+          Counting <em>threshold crossings</em> rather than testing <code>score % 10_000</code>
+          means a single tick that jumps 9,900 → 20,100 correctly awards two lives, and no tick can
+          ever award the same life twice. The award is then suppressed entirely on a tick that ends
+          the game — earning a life on the exact frame that takes you to zero would leave a
+          contradictory "game over with a fresh life" state.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>All 135 tests green (126 reducer + 9 <code>LevelFactoryTest</code>), including 8 new
+          scoring tests and 3 rewritten roster tests. Verified on a physical Pixel 10 Pro XL rather
+          than an emulator this time: the tube renders with a genuine far ring and near rim, the
+          claw straddles one wedge and steers with the stick, Flippers read as X's across their
+          lanes, shots are lane-width dashes, and levels 2/3/7/12 render as recognisable square,
+          cross, clover and heart silhouettes at proper lane density. Two real bugs were found by
+          <em>playing</em> rather than by testing: the HUD drew underneath the system status bar
+          (fixed with <code>statusBarsPadding()</code>), and the initials <code>SUBMIT</code> button
+          silently did nothing unless exactly three characters were entered, on a text field that
+          was invisible until first keystroke and never took focus. Both are the kind of defect a
+          green test suite will never report.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>The tube reads as a tunnel receding to a vanishing point, not a flat pinwheel —
+              confirmed on-device against the reference screenshots.</li>
+            <li>Player and enemies span their lane wedge at a size that holds up on both a 16-lane
+              circle and a 15-lane triangle — confirmed on-device and guarded by a lane-count test.</li>
+            <li>All 16 arcade geometries are present in order, mixing closed tubes and open
+              fields — guarded by two roster tests.</li>
+            <li>Steering is a velocity control with visible state — confirmed on-device.</li>
+            <li>Every scoring rule in spec §13 has an implementation and a test.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-16">

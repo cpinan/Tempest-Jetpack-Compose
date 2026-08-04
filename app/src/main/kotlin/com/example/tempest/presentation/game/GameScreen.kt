@@ -4,13 +4,16 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,15 +25,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tempest.domain.engine.LevelFactory
+import com.example.tempest.presentation.uikit.RotaryJoystick
 import com.example.tempest.presentation.uikit.TempestColors
 import com.example.tempest.presentation.uikit.VectorButton
 import com.example.tempest.presentation.uikit.VectorPanel
@@ -96,16 +106,10 @@ fun GameScreen(
         0f
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    viewModel.onIntent(GameIntent.Drag(deltaAngleDeg = -dragAmount.x * 0.5f))
-                }
-            }
-    ) {
+    // Steering is a dedicated joystick rather than a drag-anywhere gesture: the cabinet's spinner
+    // is a velocity control (spin it, the claw keeps going), and a drag is a position control that
+    // runs out of screen. See RotaryJoystick's doc comment.
+    Box(Modifier.fillMaxSize()) {
         // Tube renderer (background)
         TubeRenderer(
             web = state.web,
@@ -115,6 +119,7 @@ fun GameScreen(
             spikes = state.spikes,
             warpProgress = warpProgress,
             paletteIndex = LevelFactory.paletteIndexFor(state.level),
+            invisibleWeb = LevelFactory.isInvisibleLevel(state.level),
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -126,6 +131,7 @@ fun GameScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()  // never draw the score under the system clock
                 .padding(20.dp),
         ) {
             Row(
@@ -192,7 +198,7 @@ fun GameScreen(
             }
             Spacer(Modifier.height(10.dp))
             BasicText(
-                text = "(drag anywhere to steer)",
+                text = "(hold the stick to spin)",
                 style = TextStyle(
                     color = TempestColors.InkFaint,
                     fontFamily = FontFamily.Monospace,
@@ -206,7 +212,7 @@ fun GameScreen(
         // "hold to fire" behavior (spec.md §7/§10). "HOLD" caption above it reinforces that this
         // is a press-and-hold control, not a tap (Phase 14 control-legend fix).
         Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(32.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -234,13 +240,31 @@ fun GameScreen(
             }
         }
 
-        // Zapper button (bottom-left corner) — a single discrete tap, not press-and-hold like FIRE.
-        // randomSeed is generated here, at the impure UI edge, and handed to the pure reducer --
-        // GameReducer never calls Random itself (spec.md §17, same externalize-the-input pattern Tick
-        // already uses for frameTimeNanos instead of calling System.nanoTime() internally). "TAP"
-        // caption above it contrasts with FIRE's "HOLD" (Phase 14 control-legend fix).
+        // Steering stick (bottom-left) — the spinner substitute. Emits a small Drag delta every
+        // frame while deflected, so the claw keeps rotating as long as the stick is held.
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(32.dp),
+            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            BasicText(
+                text = "SPIN",
+                style = TextStyle(color = TempestColors.InkFaint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+            )
+            RotaryJoystick(
+                onSteer = { deltaDeg -> viewModel.onIntent(GameIntent.Drag(deltaAngleDeg = deltaDeg)) },
+            )
+        }
+
+        // Zapper — a single discrete tap, not press-and-hold like FIRE. randomSeed is generated
+        // here, at the impure UI edge, and handed to the pure reducer; GameReducer never calls
+        // Random itself (spec.md §17, same externalize-the-input pattern Tick uses for
+        // frameTimeNanos). Sits above FIRE now that the stick owns the bottom-left corner.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 40.dp, bottom = 150.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -250,7 +274,7 @@ fun GameScreen(
             )
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(56.dp)
                     .background(TempestColors.Magenta, shape = CircleShape)
                     .pointerInput(Unit) {
                         detectTapGestures {
@@ -306,25 +330,60 @@ fun GameScreen(
                                 ),
                             )
                             var initials by remember { mutableStateOf("") }
-                            BasicTextField(
-                                value = initials,
-                                onValueChange = { if (it.length <= 3) initials = it.uppercase() },
-                                textStyle = TextStyle(
-                                    color = TempestColors.Cyan,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 20.sp,
-                                    letterSpacing = 8.sp,
-                                ),
-                            )
-                            VectorButton(
-                                text = "SUBMIT",
-                                onClick = {
-                                    if (initials.length == 3) {
-                                        viewModel.onIntent(GameIntent.SubmitInitials(initials))
-                                    }
-                                },
-                            )
+                            val focusRequester = remember { FocusRequester() }
+                            // Auto-focus so the keyboard comes up on its own -- the player just
+                            // died, making them hunt for an invisible tap target is hostile.
+                            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+                            val submit = {
+                                // Accepts 1-3 characters, not exactly 3. Requiring a precise length
+                                // made the button silently do nothing for any shorter entry, with
+                                // no disabled state or message to explain why (Phase 15 fix).
+                                if (initials.isNotEmpty()) {
+                                    viewModel.onIntent(GameIntent.SubmitInitials(initials))
+                                }
+                            }
+
+                            Box(contentAlignment = Alignment.Center) {
+                                // Placeholder slots make it visible that this IS an input and how
+                                // many characters it wants; a bare BasicTextField renders as
+                                // literally nothing until the first keystroke lands.
+                                if (initials.isEmpty()) {
+                                    BasicText(
+                                        text = "___",
+                                        style = TextStyle(
+                                            color = TempestColors.InkFaint,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 20.sp,
+                                            letterSpacing = 8.sp,
+                                        ),
+                                    )
+                                }
+                                BasicTextField(
+                                    value = initials,
+                                    onValueChange = { raw ->
+                                        initials = raw.filter { it.isLetterOrDigit() }.take(3).uppercase()
+                                    },
+                                    modifier = Modifier.focusRequester(focusRequester),
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(TempestColors.Cyan),
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Characters,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                                    textStyle = TextStyle(
+                                        color = TempestColors.Cyan,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 20.sp,
+                                        letterSpacing = 8.sp,
+                                        textAlign = TextAlign.Center,
+                                    ),
+                                )
+                            }
+                            VectorButton(text = "SUBMIT", onClick = submit)
                         } else {
                             VectorButton(
                                 text = "MENU",

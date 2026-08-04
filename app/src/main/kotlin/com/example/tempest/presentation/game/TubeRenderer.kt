@@ -19,54 +19,153 @@ import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.uikit.TempestColors
 
 /**
- * Vector silhouettes for the player and each enemy type (development_plan.md Phase 14c), each
- * drawn in the entity's own outward/perpendicular basis -- laneDir is the unit vector pointing
- * from the tube center toward this lane's rim, perp is laneDir rotated 90 degrees -- so every
- * shape stays correctly oriented no matter which lane it's on. Silhouettes follow the real
- * arcade's vector sprites as described in Wikipedia's Tempest article: a claw for the player,
- * a linked chevron pair for Flipper, a wavy line for Pulsar, a sphere with tendrils for Fuseball,
- * a spiral for Spiker, and a rhomboid for Tanker.
+ * Pseudo-3D tube projection, matching the arcade's own structure (see `game_references/`).
+ *
+ * Two things the reference screenshots make unmistakable, and that this renderer now follows:
+ *
+ * 1. **The tube recedes to a small far ring near a vanishing point**, not to a single shared
+ *    center point. Lane lines are the tube's *walls*, running far-ring vertex to near-rim vertex.
+ * 2. **A lane is a wedge, not a spoke.** Lane `i` is the quad between vertex `i` and vertex `i+1`,
+ *    and the player and every enemy *span that whole wedge* -- the claw straddles a full segment,
+ *    a Flipper is an X drawn across one. Drawing entities as small marks centered on a single
+ *    vertex is the main reason the old renderer read as a flat 2D pinwheel.
+ *
+ * Gameplay is untouched: the domain layer has been lane-*index* based since Chapter 4 and never
+ * knew about vertex positions, so "lane index -> which wedge" is purely a rendering decision.
+ * Depth convention is likewise unchanged: 0 = far end (enemies spawn), 1 = near rim (player).
  */
-private fun DrawScope.drawClaw(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
-    val w = 13f
-    val p1 = point + perp * w
-    val p2 = point + perp * (w * 0.5f) - laneDir * 16f
-    val p3 = point - laneDir * 6f
-    val p4 = point - perp * (w * 0.5f) - laneDir * 16f
-    val p5 = point - perp * w
+private const val Z_NEAR = 1f
+private const val Z_FAR = 8f
+
+/** Classic 1/z foreshortening: 1.0 at the near rim, 1/8 at the far end, non-linear in between so
+ * travel visibly accelerates toward the player instead of reading as a flat linear zoom. */
+private fun perspectiveScale(depth: Float): Float =
+    Z_NEAR / (Z_NEAR + (1f - depth.coerceIn(0f, 1f)) * (Z_FAR - Z_NEAR))
+
+private val FAR_SCALE = perspectiveScale(0f)
+
+/** perspectiveScale renormalized to a plain 0..1 "how near is this", used to slide each ring's
+ * center from the vanishing point down to the near rim's center. */
+private fun nearness(depth: Float): Float =
+    ((perspectiveScale(depth) - FAR_SCALE) / (1f - FAR_SCALE)).coerceIn(0f, 1f)
+
+/**
+ * Single source of truth for "where does this lane, at this depth, land on screen". Lanes, spikes,
+ * projectiles, enemies and the player all project through this, so they can never disagree.
+ */
+private class TubeProjection(
+    private val web: WebShape,
+    private val vanishingPoint: Offset,
+    private val nearCenter: Offset,
+    private val baseRadius: Float,
+) {
+    fun projectVertex(vertex: Offset, depth: Float): Offset {
+        val k = nearness(depth)
+        val ringCenter = vanishingPoint + (nearCenter - vanishingPoint) * k
+        return ringCenter + vertex * (baseRadius * perspectiveScale(depth))
+    }
+
+    /** The two normalized rim vertices bounding lane `i`'s wedge. On a closed web this wraps; on an
+     * open one the final lane index reuses the last real segment rather than wrapping across the
+     * gap, which would draw a wedge through the middle of the opening. */
+    private fun laneCorners(lane: Int): Pair<Offset, Offset> {
+        val n = web.vertices.size
+        return if (web.closed) {
+            web.vertices[lane] to web.vertices[(lane + 1).mod(n)]
+        } else {
+            val a = lane.coerceIn(0, n - 2)
+            web.vertices[a] to web.vertices[a + 1]
+        }
+    }
+
+    /** Screen positions of a lane wedge's two edges at a given depth. */
+    fun laneEdges(lane: Int, depth: Float): Pair<Offset, Offset> {
+        val (ca, cb) = laneCorners(lane)
+        return projectVertex(ca, depth) to projectVertex(cb, depth)
+    }
+
+    /** Center of the lane wedge at a given depth -- where an entity riding that lane actually sits. */
+    fun laneCenter(lane: Int, depth: Float): Offset {
+        val (a, b) = laneEdges(lane, depth)
+        return (a + b) / 2f
+    }
+
+    /** On-screen width of the lane wedge at a depth: how wide an entity there should be drawn. */
+    fun laneWidth(lane: Int, depth: Float): Float {
+        val (a, b) = laneEdges(lane, depth)
+        return (b - a).getDistance()
+    }
+
+    /** Unit vector running along the lane from the far end toward the near rim, plus its
+     * perpendicular (which points across the wedge). */
+    fun laneAxis(lane: Int): Pair<Offset, Offset> {
+        val far = laneCenter(lane, 0f)
+        val near = laneCenter(lane, 1f)
+        val delta = near - far
+        val dist = delta.getDistance()
+        val along = if (dist > 0f) delta / dist else Offset(0f, 1f)
+        return along to Offset(-along.y, along.x)
+    }
+}
+
+/**
+ * Entity silhouettes, each spanning its lane wedge the way the arcade's did. `halfW` is half the
+ * lane's on-screen width at that depth, so every shape automatically narrows with distance and
+ * with lane count -- a 16-lane circle and a 4-lane square both get correctly-proportioned enemies
+ * with no per-shape tuning.
+ */
+
+/** Player: a claw straddling the full width of its lane, two prongs reaching back into the tube
+ * with a shallow notch between them (references 001/002 -- the yellow shape spanning one wedge).
+ *
+ * Built in screen space from the rim corners and sized off the lane's own width, deliberately NOT
+ * by projecting a second, shallower depth: 1/z foreshortening is so aggressive near the rim that
+ * even depth 0.88 lands roughly halfway to the vanishing point, which drew the claw as a huge
+ * spike lancing up the tube instead of a ship sitting on the rim. */
+private fun DrawScope.drawClaw(edgeA: Offset, edgeB: Offset, along: Offset, maxProng: Float, color: Color) {
+    val laneW = (edgeB - edgeA).getDistance()
+    // Prong length is capped in absolute screen terms as well as relative to the lane: on a web
+    // with few, very wide lanes a purely proportional claw grows until it dominates the tube.
+    val prong = (laneW * 0.42f).coerceAtMost(maxProng)
+    val mid = (edgeA + edgeB) / 2f
+    val innerA = edgeA - along * prong
+    val innerB = edgeB - along * prong
+    // Shallow inward V between the prongs, and an explicit base along the rim (close()) so the
+    // silhouette reads as a bracket seated ON the rim rather than a free-floating zigzag.
+    val notch = mid - along * (prong * 0.30f)
     val path = Path().apply {
-        moveTo(p1.x, p1.y)
-        lineTo(p2.x, p2.y)
-        lineTo(p3.x, p3.y)
-        lineTo(p4.x, p4.y)
-        lineTo(p5.x, p5.y)
+        moveTo(edgeA.x, edgeA.y)
+        lineTo(innerA.x, innerA.y)
+        lineTo(notch.x, notch.y)
+        lineTo(innerB.x, innerB.y)
+        lineTo(edgeB.x, edgeB.y)
         close()
     }
+    // Layered strokes: the player is the brightest thing on screen in every reference shot.
+    drawPath(path, color = color.copy(alpha = 0.25f), style = Stroke(width = 7f))
     drawPath(path, color = color, style = Stroke(width = 2.5f))
 }
 
-private fun DrawScope.drawFlipper(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
-    val w = 10f
-    val d = 8f
-    val pts = listOf(-1f, -0.5f, 0f, 0.5f, 1f).mapIndexed { i, t ->
-        val depthOffset = if (i % 2 == 1) -d else 0f
-        point + perp * (w * t) + laneDir * depthOffset
-    }
-    val path = Path().apply {
-        moveTo(pts[0].x, pts[0].y)
-        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-    }
-    drawPath(path, color = color, style = Stroke(width = 2.5f))
+/** Flipper: an X/bowtie drawn across the full lane, the arcade's most recognizable enemy glyph. */
+private fun DrawScope.drawFlipper(center: Offset, along: Offset, across: Offset, halfW: Float, color: Color) {
+    val d = halfW * 0.7f
+    val a1 = center - across * halfW - along * d
+    val a2 = center - across * halfW + along * d
+    val b1 = center + across * halfW - along * d
+    val b2 = center + across * halfW + along * d
+    drawLine(color, a1, b2, strokeWidth = 2.5f)
+    drawLine(color, a2, b1, strokeWidth = 2.5f)
+    drawLine(color, a1, a2, strokeWidth = 2.5f)
+    drawLine(color, b1, b2, strokeWidth = 2.5f)
 }
 
-private fun DrawScope.drawPulsar(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
-    val w = 11f
-    val amp = 5f
-    val steps = 6
+/** Pulsar: a wave stretched across the lane, pulsing between its charge states by color. */
+private fun DrawScope.drawPulsar(center: Offset, along: Offset, across: Offset, halfW: Float, color: Color) {
+    val amp = halfW * 0.5f
+    val steps = 8
     val pts = (0..steps).map { i ->
-        val t = (i.toFloat() / steps) * 2f - 1f  // -1..1
-        val depthOffset = amp * sin(t * PI).toFloat()
-        point + perp * (w * t) + laneDir * depthOffset
+        val t = (i.toFloat() / steps) * 2f - 1f
+        center + across * (halfW * t) + along * (amp * sin(t * PI * 1.5).toFloat())
     }
     val path = Path().apply {
         moveTo(pts[0].x, pts[0].y)
@@ -75,28 +174,27 @@ private fun DrawScope.drawPulsar(point: Offset, laneDir: Offset, perp: Offset, c
     drawPath(path, color = color, style = Stroke(width = 2.5f))
 }
 
-private fun DrawScope.drawFuseball(point: Offset, color: Color) {
-    // Radially symmetric -- no lane orientation needed, unlike the other shapes.
-    val r = 6f
-    drawCircle(color = color, radius = r, center = point, style = Stroke(width = 2f))
-    val tendrilCount = 6
-    val tendrilLen = 5f
-    for (k in 0 until tendrilCount) {
-        val angle = (2.0 * PI * k / tendrilCount).toFloat()
+/** Fuseball: a ball of energy with radiating tendrils, sized to the lane it's rolling along. */
+private fun DrawScope.drawFuseball(center: Offset, halfW: Float, color: Color) {
+    val r = halfW * 0.45f
+    drawCircle(color = color, radius = r, center = center, style = Stroke(width = 2f))
+    val tendrils = 8
+    for (k in 0 until tendrils) {
+        val angle = (2.0 * PI * k / tendrils).toFloat()
         val dir = Offset(cos(angle), sin(angle))
-        drawLine(color = color, start = point + dir * r, end = point + dir * (r + tendrilLen), strokeWidth = 2f)
+        drawLine(color, center + dir * r, center + dir * (r + halfW * 0.45f), strokeWidth = 2f)
     }
 }
 
-private fun DrawScope.drawSpiker(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
-    val turns = 1.5f
-    val maxR = 9f
-    val steps = 16
+/** Spiker: a spiral coiling up the lane -- the only curved, multi-turn silhouette in the cast. */
+private fun DrawScope.drawSpiker(center: Offset, along: Offset, across: Offset, halfW: Float, color: Color) {
+    val turns = 1.75f
+    val steps = 20
     val pts = (0..steps).map { i ->
         val t = i.toFloat() / steps
         val angle = t * turns * 2f * PI.toFloat()
-        val r = t * maxR
-        point + laneDir * (r * cos(angle)) + perp * (r * sin(angle))
+        val r = t * halfW * 0.9f
+        center + along * (r * cos(angle)) + across * (r * sin(angle))
     }
     val path = Path().apply {
         moveTo(pts[0].x, pts[0].y)
@@ -105,13 +203,14 @@ private fun DrawScope.drawSpiker(point: Offset, laneDir: Offset, perp: Offset, c
     drawPath(path, color = color, style = Stroke(width = 2f))
 }
 
-private fun DrawScope.drawTanker(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
-    val a = 12f  // half-length along laneDir
-    val b = 8f   // half-width along perp
-    val p1 = point + laneDir * a
-    val p2 = point + perp * b
-    val p3 = point - laneDir * a
-    val p4 = point - perp * b
+/** Tanker: a broad rhomboid filling its lane -- deliberately the bulkiest shape, matching its role
+ * as the enemy that splits into two more when destroyed. */
+private fun DrawScope.drawTanker(center: Offset, along: Offset, across: Offset, halfW: Float, color: Color) {
+    val a = halfW * 0.85f
+    val p1 = center + along * a
+    val p2 = center + across * halfW
+    val p3 = center - along * a
+    val p4 = center - across * halfW
     val path = Path().apply {
         moveTo(p1.x, p1.y)
         lineTo(p2.x, p2.y)
@@ -122,21 +221,8 @@ private fun DrawScope.drawTanker(point: Offset, laneDir: Offset, perp: Offset, c
     drawPath(path, color = color, style = Stroke(width = 2.5f))
 }
 
-/** laneDir is the unit vector from tube center toward this lane's rim; web.vertices[lane] already
- * points the right way but isn't unit length for starWeb's shorter inner spokes (magnitude there
- * intentionally matches the spoke's rim distance for positioning), so shape orientation needs its
- * own normalized copy to keep every silhouette a consistent on-screen size. */
-private fun laneBasis(web: WebShape, lane: Int): Pair<Offset, Offset> {
-    val raw = web.vertices[lane]
-    val dist = raw.getDistance()
-    val laneDir = if (dist > 0f) raw / dist else Offset(0f, -1f)
-    val perp = Offset(-laneDir.y, laneDir.x)
-    return laneDir to perp
-}
-
 /**
- * Renderer for the Tempest tube web and player position.
- * Projects normalized vertices (-1f..1f) to screen space and draws lanes with a glowing effect.
+ * Renderer for the Tempest tube, entities and player, in pseudo-3D perspective.
  */
 @Composable
 fun TubeRenderer(
@@ -147,140 +233,122 @@ fun TubeRenderer(
     spikes: Map<Int, Float> = emptyMap(),
     warpProgress: Float = 0f,
     paletteIndex: Int = 0,
+    invisibleWeb: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
         if (web.vertices.isEmpty()) return@Canvas
 
+        val minDim = min(size.width, size.height)
         val screenCenter = Offset(size.width / 2f, size.height / 2f)
-        val scale = min(size.width, size.height) / 2f * 0.8f * (1f - warpProgress)
+
+        // The tube recedes upward: far ring near a vanishing point above center, near rim below it
+        // -- the arrangement in every reference screenshot. Warping flies the camera into the tube.
+        val vanishingPoint = screenCenter + Offset(0f, -0.16f * minDim)
+        val nearCenter = screenCenter + Offset(0f, 0.10f * minDim + warpProgress * 0.55f * minDim)
+        val baseRadius = minDim / 2f * 0.78f * (1f + warpProgress * 1.6f)
+        val projection = TubeProjection(web, vanishingPoint, nearCenter, baseRadius)
+        // Absolute ceiling on entity size, independent of lane width, so sparse webs don't produce
+        // giant sprites (the "player looks too big" case on the old 3- and 4-lane shapes).
+        val entityCap = minDim * 0.055f
+
         val tubeColor = TempestColors.TubePalette[paletteIndex.mod(TempestColors.TubePalette.size)]
 
-        // Project vertices from normalized space to screen space
-        val projectedVertices = web.vertices.map { normalizedPoint ->
-            screenCenter + normalizedPoint * scale
-        }
-
-        // Glow effect: layered strokes with decreasing alpha (same technique as VectorButton)
         val glowPasses = listOf(
             6f to 0.08f,      // widest, faintest
             3.5f to 0.16f,    // medium
             1.5f to 0.35f,    // narrowest, brightest
         )
 
-        // Draw lane lines (from rim vertex to center)
-        for (vertex in projectedVertices) {
+        val farRing = web.vertices.map { projection.projectVertex(it, 0f) }
+        val nearRing = web.vertices.map { projection.projectVertex(it, 1f) }
+
+        // Levels 65-80 hide the web entirely (LevelFactory.isInvisibleLevel): the tube's walls and
+        // both rings simply aren't drawn, while spikes, enemies, shots and the player still render
+        // and every gameplay rule is unchanged. The player has to remember the shape they're on.
+        if (!invisibleWeb) {
+        // Tube walls: far-ring vertex -> near-rim vertex.
+        for (i in web.vertices.indices) {
             glowPasses.forEach { (width, alpha) ->
-                drawLine(
-                    color = tubeColor.copy(alpha = alpha),
-                    start = vertex,
-                    end = screenCenter,
-                    strokeWidth = width,
-                )
+                drawLine(tubeColor.copy(alpha = alpha), farRing[i], nearRing[i], strokeWidth = width)
             }
         }
 
-        // Draw the solid outer border if the web is closed, for visual cohesion
-        if (web.closed && projectedVertices.size > 1) {
-            for (i in projectedVertices.indices) {
-                val current = projectedVertices[i]
-                val next = projectedVertices[(i + 1) % projectedVertices.size]
+        // Both rings get a border. The near rim is brightest -- it's the ring the player rides.
+        fun drawRing(ring: List<Offset>, alphaScale: Float) {
+            if (ring.size < 2) return
+            val segments = if (web.closed) ring.size else ring.size - 1
+            for (i in 0 until segments) {
                 glowPasses.forEach { (width, alpha) ->
                     drawLine(
-                        color = tubeColor.copy(alpha = alpha),
-                        start = current,
-                        end = next,
+                        tubeColor.copy(alpha = alpha * alphaScale),
+                        ring[i],
+                        ring[(i + 1) % ring.size],
                         strokeWidth = width,
                     )
                 }
             }
         }
-
-        // Draw the center point with a glow
-        glowPasses.forEach { (width, alpha) ->
-            drawCircle(
-                color = tubeColor.copy(alpha = alpha),
-                radius = width / 2f,
-                center = screenCenter,
-            )
+        drawRing(farRing, alphaScale = 0.5f)
+        drawRing(nearRing, alphaScale = 1f)
         }
-        // Solid center dot
-        drawCircle(
-            color = tubeColor,
-            radius = 2f,
-            center = screenCenter,
-        )
 
-        // Draw spikes as jagged lines from center outward
+        // Spikes: a shaft up the middle of the lane with rungs, growing from the far end toward the
+        // player -- so a long spike genuinely reaches down the tube at you (references 001/003).
         for ((laneIndex, spikeLength) in spikes) {
-            if (spikeLength > 0f && laneIndex in web.vertices.indices) {
-                val laneDirNorm = web.vertices[laneIndex]  // normalized direction vector for this lane
-                val perpendicular = Offset(-laneDirNorm.y, laneDirNorm.x)  // perpendicular vector (rotated 90°)
-
-                // Generate 4-5 points along the spike from center to spikeLength
-                val pointCount = 5
-                val spikePoints = mutableListOf<Offset>()
-                for (i in 0..pointCount) {
-                    val depth = (i.toFloat() / pointCount) * spikeLength
-                    val basePoint = screenCenter + laneDirNorm * scale * depth
-                    // Alternate perpendicular offset: ±6f screen pixels
-                    val offset = if (i % 2 == 0) 6f else -6f
-                    val jaggedPoint = basePoint + perpendicular * offset
-                    spikePoints.add(jaggedPoint)
-                }
-
-                // Draw line segments connecting the jagged points
-                for (i in 0 until spikePoints.size - 1) {
-                    drawLine(
-                        color = TempestColors.CyanDim,
-                        start = spikePoints[i],
-                        end = spikePoints[i + 1],
-                        strokeWidth = 2f,
-                    )
-                }
+            if (spikeLength <= 0f || laneIndex !in web.vertices.indices) continue
+            val across = projection.laneAxis(laneIndex).second
+            val steps = 6
+            var prev = projection.laneCenter(laneIndex, 0f)
+            for (i in 1..steps) {
+                val depth = (i.toFloat() / steps) * spikeLength
+                val point = projection.laneCenter(laneIndex, depth)
+                drawLine(TempestColors.CyanDim, prev, point, strokeWidth = 2f)
+                val rung = projection.laneWidth(laneIndex, depth) * 0.18f
+                drawLine(TempestColors.CyanDim, point - across * rung, point + across * rung, strokeWidth = 1.5f)
+                prev = point
             }
         }
 
-        // Draw projectiles
+        // Projectiles: a bright dash across the lane, not a dot -- reads as a shot filling the lane
+        // as it travels, the way the arcade's did.
         for (projectile in projectiles) {
-            if (projectile.lane in web.vertices.indices) {
-                val point = screenCenter + web.vertices[projectile.lane] * scale * projectile.depth
-                drawCircle(
-                    color = TempestColors.Green,
-                    radius = 6f,
-                    center = point,
-                )
-            }
+            if (projectile.lane !in web.vertices.indices) continue
+            val center = projection.laneCenter(projectile.lane, projectile.depth)
+            val across = projection.laneAxis(projectile.lane).second
+            val half = projection.laneWidth(projectile.lane, projectile.depth) * 0.3f
+            drawLine(TempestColors.Green.copy(alpha = 0.3f), center - across * half, center + across * half, strokeWidth = 8f)
+            drawLine(TempestColors.Green, center - across * half, center + across * half, strokeWidth = 3f)
         }
 
-        // Draw enemies -- distinct vector silhouette per type (Phase 14c) so Flipper/Spiker/
-        // Fuseball/Pulsar/Tanker read as different creatures, not same-shape/different-color dots.
+        // Enemies: each spans its lane wedge, sized by that wedge's on-screen width at its depth.
         for (enemy in enemies) {
-            if (enemy.lane in web.vertices.indices) {
-                val point = screenCenter + web.vertices[enemy.lane] * scale * enemy.depth
-                val (laneDir, perp) = laneBasis(web, enemy.lane)
-                when (enemy) {
-                    is Enemy.Flipper -> drawFlipper(point, laneDir, perp, TempestColors.Amber)
-                    is Enemy.Spiker -> drawSpiker(point, laneDir, perp, TempestColors.CyanDim)
-                    is Enemy.Fuseball -> drawFuseball(point, TempestColors.Ink)
-                    is Enemy.Pulsar -> {
-                        val color = when (enemy.pulseState) {
-                            PulsarPulseState.Idle -> TempestColors.InkDim
-                            PulsarPulseState.Charging -> TempestColors.Amber
-                            PulsarPulseState.Discharging -> TempestColors.Cyan
-                        }
-                        drawPulsar(point, laneDir, perp, color)
+            if (enemy.lane !in web.vertices.indices) continue
+            val center = projection.laneCenter(enemy.lane, enemy.depth)
+            val (along, across) = projection.laneAxis(enemy.lane)
+            val halfW = (projection.laneWidth(enemy.lane, enemy.depth) * 0.42f)
+                .coerceAtMost(entityCap * perspectiveScale(enemy.depth).coerceAtLeast(0.35f))
+            when (enemy) {
+                is Enemy.Flipper -> drawFlipper(center, along, across, halfW, TempestColors.Amber)
+                is Enemy.Spiker -> drawSpiker(center, along, across, halfW, TempestColors.CyanDim)
+                is Enemy.Fuseball -> drawFuseball(center, halfW, TempestColors.Ink)
+                is Enemy.Pulsar -> {
+                    val color = when (enemy.pulseState) {
+                        PulsarPulseState.Idle -> TempestColors.InkDim
+                        PulsarPulseState.Charging -> TempestColors.Amber
+                        PulsarPulseState.Discharging -> TempestColors.Cyan
                     }
-                    is Enemy.Tanker -> drawTanker(point, laneDir, perp, TempestColors.InkFaint)
+                    drawPulsar(center, along, across, halfW, color)
                 }
+                is Enemy.Tanker -> drawTanker(center, along, across, halfW, TempestColors.InkFaint)
             }
         }
 
-        // Draw player marker (claw) at the current lane's rim vertex
-        if (projectedVertices.isNotEmpty() && playerLane in projectedVertices.indices) {
-            val playerPosition = projectedVertices[playerLane]
-            val (laneDir, perp) = laneBasis(web, playerLane)
-            drawClaw(playerPosition, laneDir, perp, TempestColors.Magenta)
+        // Player claw: straddles its whole lane on the near rim, prongs reaching into the tube.
+        if (playerLane in web.vertices.indices) {
+            val (edgeA, edgeB) = projection.laneEdges(playerLane, 1f)
+            val along = projection.laneAxis(playerLane).first
+            drawClaw(edgeA, edgeB, along, entityCap, TempestColors.Magenta)
         }
     }
 }

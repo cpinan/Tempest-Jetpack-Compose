@@ -1,6 +1,7 @@
 package com.example.tempest.domain.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LevelFactoryTest {
@@ -36,31 +37,52 @@ class LevelFactoryTest {
     }
 
     @Test
-    fun `webFor produces 7 distinct shapes across levels 1 through 7, each with a distinguishable closed-vertexCount signature`() {
-        val signatures = (1..7).map { level ->
-            val web = LevelFactory.webFor(level)
-            web.closed to web.vertices.size
+    fun `webFor produces 16 geometrically distinct shapes across levels 1 through 16`() {
+        // Vertex COUNT can no longer identify a shape -- that's the point of the roster rework:
+        // the arcade keeps a high, near-constant lane count on every silhouette and varies only the
+        // outline. So distinctness is asserted on actual vertex geometry instead.
+        val webs = (1..16).map { LevelFactory.webFor(it) }
+        val signatures = webs.map { web ->
+            web.closed to web.vertices.map { "%.3f,%.3f".format(it.x, it.y) }
         }
 
-        assertEquals(true to 16, signatures[0])
-        assertEquals(false to 10, signatures[1])
-        assertEquals(true to 4, signatures[2])
-        assertEquals(true to 3, signatures[3])
-        assertEquals(true to 10, signatures[4])
-        assertEquals(true to 8, signatures[5])
-        assertEquals(false to 8, signatures[6])
-        // all 7 signatures are pairwise distinct -- confirms webFor is actually cycling through 7
-        // real, different shapes rather than accidentally repeating one
-        assertEquals(7, signatures.toSet().size)
+        assertEquals(16, signatures.toSet().size)
     }
 
     @Test
-    fun `webFor wraps back to the first shape at level 8`() {
-        val level1 = LevelFactory.webFor(1)
-        val level8 = LevelFactory.webFor(8)
+    fun `every level's web carries a playable lane count, never a 3-or-4-lane web`() {
+        // Regression guard for the "some levels look bad / the player looks huge" report: a web
+        // with only 3-4 lanes gives enormous wedges and, since entities scale with lane width, an
+        // oversized player. Every shape is sampled to a real lane count instead.
+        (1..16).forEach { level ->
+            val web = LevelFactory.webFor(level)
+            assertTrue(
+                "level $level has only ${web.vertices.size} lanes",
+                web.vertices.size >= 14,
+            )
+        }
+    }
 
-        assertEquals(level1.closed, level8.closed)
-        assertEquals(level1.vertices.size, level8.vertices.size)
+    @Test
+    fun `the roster mixes closed tubes and open fields the way the arcade's 16 shapes do`() {
+        val closedCount = (1..16).count { LevelFactory.webFor(it).closed }
+        val openCount = 16 - closedCount
+
+        // 9 closed tubes (circle, square, plus, bow-tie, cross, triangle, clover, heart, star,
+        // figure-8) vs 6 open fields (V, steps, U, flat line, W, fan) -- both categories must be
+        // genuinely represented, since open fields are the ones that can corner the player.
+        assertTrue("expected several closed tubes, got $closedCount", closedCount >= 8)
+        assertTrue("expected several open fields, got $openCount", openCount >= 5)
+    }
+
+    @Test
+    fun `webFor wraps back to the first shape at level 17`() {
+        val level1 = LevelFactory.webFor(1)
+        val level17 = LevelFactory.webFor(17)
+
+        assertEquals(level1.closed, level17.closed)
+        assertEquals(level1.vertices.size, level17.vertices.size)
+        assertEquals(level1.vertices, level17.vertices)
     }
 
     @Test

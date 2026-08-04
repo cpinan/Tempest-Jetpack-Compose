@@ -769,12 +769,12 @@ class GameReducerTest {
 
         assertEquals(GameStatus.Playing, result.status)
         assertEquals(2, result.level)
-        assertEquals(false, result.web.closed)   // level 2 is the open arc shape
-        assertEquals(10, result.web.vertices.size)
+        assertEquals(true, result.web.closed)    // level 2 is the Square, a closed tube
+        assertEquals(16, result.web.vertices.size)
         assertEquals(emptyList<Any>(), result.enemies)
         assertEquals(emptyList<Any>(), result.projectiles)
         assertEquals(0, result.playerLane)
-        assertEquals(10, result.spikes.size)     // one entry per lane of the new web
+        assertEquals(16, result.spikes.size)     // one entry per lane of the new web
         assertEquals(0f, result.spikes[0])
         assertEquals(0, result.enemiesSpawnedThisLevel)
         assertEquals(0f, result.warpTimerSec)
@@ -1116,6 +1116,162 @@ class GameReducerTest {
         val (result, _) = GameReducer.reduce(initial, GameIntent.StartGame(startLevel = 1))
 
         assertEquals(2, result.zapperCharges)
+    }
+
+    // === Phase 15 scoring/lives feature tests (spec.md §13 rules that were never wired up) ===
+
+    @Test
+    fun `ZapperPressed full-clear awards 50 points per enemy actually cleared`() {
+        val initial = GameState(
+            status = GameStatus.Playing,
+            zapperCharges = 2,
+            score = 100,
+            enemies = listOf(
+                Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f),
+                Enemy.Flipper(id = 2, lane = 3, depth = 0.2f, flipCooldown = 1f),
+                Enemy.Flipper(id = 3, lane = 7, depth = 0.9f, flipCooldown = 1f),
+            ),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 0))
+
+        assertEquals(100 + 3 * 50, result.score)
+    }
+
+    @Test
+    fun `ZapperPressed full-clear with an empty field awards zero bonus, not a flat amount`() {
+        val initial = GameState(status = GameStatus.Playing, zapperCharges = 2, score = 100, enemies = emptyList())
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.ZapperPressed(randomSeed = 0))
+
+        assertEquals(100, result.score)
+    }
+
+    @Test
+    fun `ZapperPressed random-kill awards a flat 100 whether or not an enemy was actually removed`() {
+        val withEnemy = GameState(
+            status = GameStatus.Playing,
+            zapperCharges = 1,
+            score = 200,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+        )
+        val (resultWithEnemy, _) = GameReducer.reduce(withEnemy, GameIntent.ZapperPressed(randomSeed = 0))
+        assertEquals(300, resultWithEnemy.score)
+
+        val empty = GameState(status = GameStatus.Playing, zapperCharges = 1, score = 200, enemies = emptyList())
+        val (resultEmpty, _) = GameReducer.reduce(empty, GameIntent.ZapperPressed(randomSeed = 0))
+        assertEquals(300, resultEmpty.score)
+    }
+
+    @Test
+    fun `A warp completion trigger awards 1000 times the level just cleared`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Playing,
+            level = 3,
+            score = 500,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            waveEnemiesRemaining = 0,
+            enemySpawnTimerSec = 5f,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.Warping, result.status)
+        assertEquals(500 + 1000 * 3, result.score)
+    }
+
+    @Test
+    fun `The warp-clear bonus still applies even when a lethal spike then ends the game on the same tick`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Playing,
+            level = 2,
+            score = 0,
+            lives = 1,
+            playerLane = 0,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            waveEnemiesRemaining = 0,
+            enemySpawnTimerSec = 5f,
+            spikes = mapOf(0 to 1f),  // lethal on the player's own lane
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(1000 * 2, result.score)  // bonus applied even though the transition was fatal
+    }
+
+    @Test
+    fun `Crossing a 10,000-point multiple within one Tick earns exactly one extra life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Playing,
+            score = 9_900,  // + a 150-pt Flipper kill this tick -> 10,050, crossing one threshold
+            lives = 3,
+            enemiesSpawnedThisLevel = 0,  // keep the warp-clear bonus out of this test entirely
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 1, lane = 0, depth = 0.5f)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(10_050, result.score)
+        assertEquals(4, result.lives)
+    }
+
+    @Test
+    fun `Extra lives earned are capped at 6 even when already at the cap`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Playing,
+            score = 9_900,
+            lives = 6,
+            enemiesSpawnedThisLevel = 0,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 1, lane = 0, depth = 0.5f)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(6, result.lives)
+    }
+
+    @Test
+    fun `No extra life is awarded on the exact Tick that also ends the game`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Playing,
+            score = 9_900,
+            lives = 1,
+            playerLane = 5,  // a different lane from the Flipper being shot, so both can happen this tick
+            enemiesSpawnedThisLevel = 0,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(
+                // shot by the projectile below -> +150 score, crossing the 10,000 threshold
+                Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f),
+                // separately captures the player this same tick -> lives 1 -> 0 -> GameOver
+                Enemy.Flipper(id = 2, lane = 5, depth = 1f, flipCooldown = 1f),
+            ),
+            projectiles = listOf(Projectile(id = 1, lane = 0, depth = 0.5f)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(0, result.lives)
+        assertEquals(10_050, result.score)  // score bonus still applies, just not the life
     }
 
     @Test
