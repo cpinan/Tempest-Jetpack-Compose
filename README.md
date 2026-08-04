@@ -1,0 +1,143 @@
+# Tempest — Kotlin / Jetpack Compose
+
+A study rebuild of Atari's **Tempest** (1981) for Android, written in Kotlin with Jetpack Compose.
+The tube, the claw, the flipping enemies and the dive between levels are all drawn as vectors on a
+`Canvas` and driven by a single pure function.
+
+> **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with or
+> endorsed by them. It exists to explore game architecture in Compose, not to be published.
+
+---
+
+## What's actually built
+
+**Play loop** — Splash → Menu → Game, with Pause, the level warp, Game Over and 3-character
+initials entry as overlays rather than navigation destinations.
+
+**The tube** — a pseudo-3D projection with a small far ring near a vanishing point and a large near
+rim, joined by lane walls. Depth uses `1/z` foreshortening, so enemies crawl while distant and rush
+the last stretch. A lane is a *wedge* between two rim vertices: the claw straddles a whole wedge and
+a Flipper is an X drawn across one.
+
+**All 16 arcade geometries**, sampled to a consistent lane count rather than letting a shape's
+corner count become its lane count: circle, square, plus, bow-tie, cross, triangle, clover, V,
+steps, U, flat line, heart, star, W, fan, figure-8. Ten are closed tubes you can orbit forever; six
+are open fields with hard ends that can corner you. The tube recolours every 16 levels, and levels
+65–80 render with no web at all.
+
+**Five enemies**, introduced on the arcade's schedule (Flipper 1, Flipper-tanker 3, Spiker 4,
+Fuseball 11, Pulsar 17, Fuseball-tanker 33, Pulsar-tanker 41):
+
+| Enemy | Behaviour | Score |
+|---|---|---|
+| Flipper | Climbs its lane without deviating, then works along the rim toward you. Invulnerable mid-flip. | 150 |
+| Spiker | Rides its lane leaving a spike behind. Only one on the field at a time. | 50 |
+| Fuseball | Rides lane boundaries; shootable only during the middle 60% of a crossing. | 50 |
+| Pulsar | Climbs and electrifies its own lane, synchronised to one shared pulse clock. | 200 |
+| Tanker | Slow and harmless itself; splits into two of its cargo when destroyed or at the rim. | 100 |
+
+**Enemies shoot back** — one shared fire timer for the whole enemy side, Flippers and Spikers only,
+never from the near part of the tube, and their shots can be shot down by yours.
+
+**The warp is played, not watched** — you dive down the tube keeping full lane control, and spikes
+are the only thing that can kill you on the way.
+
+Plus: superzapper (2 charges/level), SkillStep start-level selection, persisted high score, a
+spinner-style joystick, sound and haptics.
+
+---
+
+## Architecture
+
+MVI with a genuinely pure core.
+
+```
+domain/     ← zero android.* imports, enforced by convention and checked
+  engine/     GameReducer  (state, intent) -> (state, effects)
+  model/      Enemy, Projectile, EnemyBullet, WebShape
+data/       DataStore persistence, ToneGenerator sound
+presentation/
+  game/       GameScreen, GameViewModel, GameContract, TubeRenderer
+  menu/ nav/ splash/ uikit/
+```
+
+Three rules the codebase keeps:
+
+- **The reducer is pure.** `GameReducer.reduce(state, intent)` returns the next state plus a list of
+  *effect values*. It never plays a sound or touches a `Vibrator`; it names what happened and the UI
+  layer decides what that sounds like.
+- **Randomness and time are inputs, not calls.** `Tick(frameTimeNanos, randomSeed)` — the reducer
+  never calls `Random` or `System.nanoTime()`, which is why every behaviour is exactly testable.
+- **Only the nav host owns the `NavController`.** Screens expose callbacks (`onStartGame`,
+  `onExitToMenu`, `onBack`); nothing below `TempestNavHost` can navigate.
+
+Gameplay is lane-*index* based and has never known a vertex position, so the entire renderer rewrite
+to pseudo-3D — and the 16-shape roster — needed no reducer changes at all.
+
+---
+
+## Build and run
+
+```bash
+./gradlew installDebug          # build + install to a connected device
+./gradlew build                 # compile, lint, and 149 JVM tests
+./gradlew connectedDebugAndroidTest   # 8 instrumented tests (needs a device)
+```
+
+Requires JDK 17. `minSdk 26`, `compileSdk`/`targetSdk 35`, AGP 8.7.2, Kotlin 2.0.21,
+Compose BOM 2024.10.01.
+
+### Testing note that will bite you
+
+`GameScreen` **can never be idle** — its game loop is an endless `withFrameNanos` loop, so Compose's
+auto-advancing test clock never reaches idle and every waiting assertion dies with
+`ComposeNotIdleException`. Any new Compose UI test must take the clock:
+
+```kotlin
+composeTestRule.mainClock.autoAdvance = false
+repeat(30_000 / 16) { composeTestRule.mainClock.advanceTimeBy(16L) }
+```
+
+Both existing instrumented test classes do this and are the reference to copy. As a bonus it makes
+game progress deterministic instead of a race against wall-clock time.
+
+---
+
+## Documentation
+
+| File | What it is |
+|---|---|
+| `tutorial.html` | A 17-chapter course building this app from an empty project, written from the real reviewed code after each phase shipped |
+| `spec.md` | The design spec — rules, scoring, navigation, rendering approach |
+| `development_plan.md` | The 17-phase build order |
+| `progress.md` | Status, what each phase actually cost, and the ranked list of deferred work |
+| `delegation_plan.md` | How phases were split between models, and what got reviewed |
+
+`progress.md` is the one to read first when picking this up again — it ends with a ranked plan and a
+"notes worth not rediscovering" section.
+
+---
+
+## Known gaps
+
+Recorded honestly rather than quietly:
+
+- **Difficulty is unbalanced.** No real play session has tuned it. Several constants
+  (`ENEMY_FIRE_INTRO_LEVEL`, wave size, speed ramp) are guesses.
+- **Two scoring rules are inventions**, not sourced from any reference: the 1000×level clear bonus
+  and the extra-life threshold/cap.
+- **Audio is placeholder** — synthesised `ToneGenerator` tones, not real samples.
+- **Settings don't persist yet.** The screen shows honest read-only notes instead of toggles that
+  would silently forget themselves.
+- Attract mode, a top-ten score table, and the deferred visual polish (glow upgrade, particles,
+  screen shake) are unbuilt. See `progress.md`.
+
+---
+
+## Credits
+
+In homage to Atari's *Tempest* (1981), designed by **Dave Theurer**.
+
+Enemy behaviour was cross-checked against the [`mwenge/tempest2k`](https://github.com/mwenge/tempest2k)
+disassembly — which is *Tempest 2000* (1994), not the 1981 ROM, so its behaviour was treated as
+evidence and its tuning constants were not.

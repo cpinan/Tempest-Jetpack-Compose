@@ -1,9 +1,9 @@
 # Progress
 
-Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
+Status snapshot for the Tempest Kotlin/Compose project. Companion to `README.md`, `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 36 commits, builds green
+**Last updated:** 2026-08-04 · **Repo:** git initialized, 38 commits, builds green
 (`./gradlew build` passing, 149 JVM + 8 instrumented tests) · **Tutorial:** 17/17 chapters written
 
 ---
