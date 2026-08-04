@@ -14,7 +14,7 @@ builds this app from an empty project.
 
 > **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with,
 > authorized by or endorsed by them. No original Atari code, ROM data or artwork is included here.
-> See [Credits](#credits).
+> See [`NOTICE.md`](NOTICE.md) and [Credits](#credits).
 
 ---
 
@@ -211,7 +211,8 @@ start-level choice, the warp between levels — is theirs.
 *Tempest* is a trademark of **Atari Interactive, Inc.** This project is an independent,
 non-commercial reimplementation written from scratch for study. It is **not affiliated with,
 authorized by, endorsed by or sponsored by Atari**, and contains no original Atari code, ROM data,
-artwork or audio. If you want to play the real thing, buy it from Atari.
+artwork or audio. If you want to play the real thing, buy it from Atari. Full statement:
+[`NOTICE.md`](NOTICE.md).
 
 ### Reference
 

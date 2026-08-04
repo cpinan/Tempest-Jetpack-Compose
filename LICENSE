@@ -19,15 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-NOTE ON TRADEMARKS AND ORIGINAL WORK
-
-This license covers the source code in this repository only.
-
-"Tempest" is a trademark of Atari Interactive, Inc. This project is an
-independent, non-commercial study reimplementation and is not affiliated with,
-authorized, endorsed by, or sponsored by Atari. No original Atari code, ROM
-data, or artwork is included in or distributed with this repository. The name
-is used to identify the game being studied.
