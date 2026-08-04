@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -119,78 +118,149 @@ fun GameScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Debug UI overlay (foreground)
-        Column(Modifier.padding(24.dp)) {
-            Text("status: ${state.status}")
-            Text("level: ${state.level}")
-            Text("paletteIndex: ${LevelFactory.paletteIndexFor(state.level)}")
-            Text("frameCount: ${state.frameCount}")
-            Text("playerLane: ${state.playerLane}")
-            Text("projectiles: ${state.projectiles.size}")
-            Text("score: ${state.score}")
-            Text("lives: ${state.lives}")
-            Text("spikes: ${state.spikes.values.count { it > 0f }}")
-            Text("isNewHighScore: ${state.isNewHighScore}")
-            Text("zapperCharges: ${state.zapperCharges}")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(2) { i ->
-                    Box(
-                        Modifier
-                            .size(14.dp)
-                            .background(
-                                color = if (i < state.zapperCharges) TempestColors.Cyan else TempestColors.InkFaint,
-                                shape = CircleShape,
-                            )
+        // HUD overlay (foreground) -- arcade-style readout (score/level/lives/zapper) plus a
+        // persistent, unobtrusive control legend. Real cabinet controls (spinner + 2 buttons) are
+        // self-explanatory by touch; this app's drag-to-steer gesture is not, so "DRAG ANYWHERE TO
+        // MOVE" and the HOLD/TAP captions on the fire/zapper buttons exist specifically to answer
+        // the "I don't understand how to move, shoot, play" feedback (Phase 14 fix).
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText(
+                    text = "SCORE ${state.score}",
+                    style = TextStyle(
+                        color = TempestColors.Cyan,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        letterSpacing = 2.sp,
+                    ),
+                )
+                BasicText(
+                    text = "LEVEL ${state.level}",
+                    style = TextStyle(
+                        color = TempestColors.InkDim,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        letterSpacing = 2.sp,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Lives as small ship glyphs -- one per remaining life, same triangle silhouette
+                // TubeRenderer draws for the player (spec.md §8.6 vector look, no digit-only count).
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(state.lives) {
+                        BasicText(
+                            text = "▲",
+                            style = TextStyle(color = TempestColors.Green, fontSize = 16.sp),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(
+                        text = "ZAPPER",
+                        style = TextStyle(
+                            color = TempestColors.InkFaint,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                        ),
                     )
+                    repeat(2) { i ->
+                        Box(
+                            Modifier
+                                .size(12.dp)
+                                .background(
+                                    color = if (i < state.zapperCharges) TempestColors.Magenta else TempestColors.InkFaint,
+                                    shape = CircleShape,
+                                )
+                        )
+                    }
                 }
             }
-            Button(onClick = { viewModel.onIntent(GameIntent.StartGame(startLevel)) }) {
-                Text("Start")
-            }
+            Spacer(Modifier.height(10.dp))
+            BasicText(
+                text = "(drag anywhere to steer)",
+                style = TextStyle(
+                    color = TempestColors.InkFaint,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                ),
+            )
         }
 
         // Fire button (bottom-right corner) — real press-and-hold, not a tap-to-toggle:
         // fires while the finger is down, stops the instant it lifts, matching the arcade's
-        // "hold to fire" behavior (spec.md §7/§10).
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(32.dp)
-                .size(72.dp)
-                .background(TempestColors.Green, shape = CircleShape)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitFirstDown()
-                            viewModel.onIntent(GameIntent.FireDown)
-                            waitForUpOrCancellation()
-                            viewModel.onIntent(GameIntent.FireUp)
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center,
+        // "hold to fire" behavior (spec.md §7/§10). "HOLD" caption above it reinforces that this
+        // is a press-and-hold control, not a tap (Phase 14 control-legend fix).
+        Column(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("FIRE")
+            BasicText(
+                text = "HOLD",
+                style = TextStyle(color = TempestColors.InkFaint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(TempestColors.Green, shape = CircleShape)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitFirstDown()
+                                viewModel.onIntent(GameIntent.FireDown)
+                                waitForUpOrCancellation()
+                                viewModel.onIntent(GameIntent.FireUp)
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("FIRE")
+            }
         }
 
         // Zapper button (bottom-left corner) — a single discrete tap, not press-and-hold like FIRE.
         // randomSeed is generated here, at the impure UI edge, and handed to the pure reducer --
         // GameReducer never calls Random itself (spec.md §17, same externalize-the-input pattern Tick
-        // already uses for frameTimeNanos instead of calling System.nanoTime() internally).
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(32.dp)
-                .size(72.dp)
-                .background(TempestColors.Magenta, shape = CircleShape)
-                .pointerInput(Unit) {
-                    detectTapGestures {
-                        viewModel.onIntent(GameIntent.ZapperPressed(randomSeed = Random.nextInt()))
-                    }
-                },
-            contentAlignment = Alignment.Center,
+        // already uses for frameTimeNanos instead of calling System.nanoTime() internally). "TAP"
+        // caption above it contrasts with FIRE's "HOLD" (Phase 14 control-legend fix).
+        Column(
+            modifier = Modifier.align(Alignment.BottomStart).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("ZAP")
+            BasicText(
+                text = "TAP",
+                style = TextStyle(color = TempestColors.InkFaint, fontFamily = FontFamily.Monospace, fontSize = 10.sp, letterSpacing = 1.sp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(TempestColors.Magenta, shape = CircleShape)
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            viewModel.onIntent(GameIntent.ZapperPressed(randomSeed = Random.nextInt()))
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("ZAP")
+            }
         }
 
         // Game Over overlay — deliberately the LAST child in this Box so it wins hit-testing

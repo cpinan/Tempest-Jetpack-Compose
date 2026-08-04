@@ -32,6 +32,28 @@ class GameReducerTest {
     }
 
     @Test
+    fun `StartGame sets waveEnemiesRemaining to the tier-0 wave size (8) at level 1`() {
+        val (result, _) = GameReducer.reduce(GameState(), GameIntent.StartGame(startLevel = 1))
+
+        assertEquals(8, result.waveEnemiesRemaining)
+    }
+
+    @Test
+    fun `StartGame sets waveEnemiesRemaining to the tier-1 wave size (11) at level 17`() {
+        val (result, _) = GameReducer.reduce(GameState(), GameIntent.StartGame(startLevel = 17))
+
+        assertEquals(11, result.waveEnemiesRemaining)
+    }
+
+    @Test
+    fun `StartGame caps waveEnemiesRemaining at 30 for high difficulty tiers`() {
+        // level 129 -> tier (129-1)/16 = 8 -> uncapped formula would give 8 + 8*3 = 32
+        val (result, _) = GameReducer.reduce(GameState(), GameIntent.StartGame(startLevel = 129))
+
+        assertEquals(30, result.waveEnemiesRemaining)
+    }
+
+    @Test
     fun `Tick increments frameCount`() {
         val initial = GameState(frameCount = 5)
 
@@ -248,6 +270,7 @@ class GameReducerTest {
             nextEnemyId = 0L,
             nextSpawnLane = 0,
             enemies = emptyList(),
+            waveEnemiesRemaining = 1,
         )
 
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))  // 1/60th second
@@ -260,6 +283,27 @@ class GameReducerTest {
         assertEquals(1, result.nextSpawnLane)  // cycled
         assertEquals(1L, result.nextEnemyId)
         assertEquals(2.0f, result.enemySpawnTimerSec, 0.001f)  // reset to SPAWN_INTERVAL_SEC
+    }
+
+    @Test
+    fun `Flipper spawn is blocked once waveEnemiesRemaining hits zero even though its own timer expired`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 0.01f,
+            nextEnemyId = 0L,
+            nextSpawnLane = 0,
+            enemies = emptyList(),
+            waveEnemiesRemaining = 0,  // wave budget already exhausted
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.enemies.size)
+        assertEquals(0L, result.nextEnemyId)
+        assertEquals(0, result.nextSpawnLane)
+        assertEquals(0, result.waveEnemiesRemaining)
     }
 
     @Test
@@ -663,6 +707,29 @@ class GameReducerTest {
     }
 
     @Test
+    fun `Empty enemies field does NOT trigger Warping while waveEnemiesRemaining is still positive`() {
+        // Phase 14 wave-cap fix: the field can go momentarily empty between one enemy's
+        // destruction and the next spawner firing. Warp must wait for the whole tier-scaled
+        // wave budget to be exhausted, not just for a momentarily-empty field.
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            enemySpawnTimerSec = 5f,       // far from spawning another one this tick
+            waveEnemiesRemaining = 3,      // budget not yet exhausted
+            status = GameStatus.Playing,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.Playing, result.status)
+        assertEquals(0f, result.warpTimerSec)
+        assertEquals(3, result.waveEnemiesRemaining)
+    }
+
+    @Test
     fun `A Tick while Warping decrements warpTimerSec by dt and does not touch enemies or spikes`() {
         val web = LevelFactory.circleWeb(sides = 16)
         val initial = GameState(
@@ -713,6 +780,22 @@ class GameReducerTest {
         assertEquals(0f, result.warpTimerSec)
         assertEquals(500, result.score)  // preserved across warp
         assertEquals(2, result.lives)    // preserved across warp
+    }
+
+    @Test
+    fun `Warp completion sets the new level's tier-scaled waveEnemiesRemaining budget`() {
+        val initial = GameState(
+            status = GameStatus.Warping,
+            level = 16,  // advancing to level 17 -> tier (17-1)/16 = 1 -> wave size 11
+            warpTimerSec = 0.01f,
+            lastFrameTimeNanos = 1_000_000_000L,
+            waveEnemiesRemaining = 0,  // exhausted from the level just cleared
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(17, result.level)
+        assertEquals(11, result.waveEnemiesRemaining)
     }
 
     @Test
@@ -1197,6 +1280,7 @@ class GameReducerTest {
             nextSpikerSpawnLane = 3,
             enemies = emptyList(),
             enemiesSpawnedThisLevel = 0,
+            waveEnemiesRemaining = 1,
         )
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
 
@@ -1547,6 +1631,7 @@ class GameReducerTest {
             nextPulsarSpawnLane = 2,
             enemies = emptyList(),
             enemiesSpawnedThisLevel = 0,
+            waveEnemiesRemaining = 1,
         )
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
 
@@ -1702,6 +1787,7 @@ class GameReducerTest {
             lastFrameTimeNanos = 1_000_000_000L,
             tankerSpawnTimerSec = 0.01f,
             nextEnemyId = 5L,
+            waveEnemiesRemaining = 1,
         )
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 999))
 
@@ -1718,6 +1804,7 @@ class GameReducerTest {
             lastFrameTimeNanos = 1_000_000_000L,
             tankerSpawnTimerSec = 0.01f,
             nextEnemyId = 0L,
+            waveEnemiesRemaining = 1,
         )
         // pool = [FLIPPERS, FLIPPERS, FUSEBALLS, PULSARS]; rollValue = randomSeed(2) + id(0) = 2 -> FUSEBALLS
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 2))
@@ -1735,6 +1822,7 @@ class GameReducerTest {
             lastFrameTimeNanos = 1_000_000_000L,
             tankerSpawnTimerSec = 0.01f,
             nextEnemyId = 0L,
+            waveEnemiesRemaining = 1,
         )
         // pool = [FLIPPERS, FUSEBALLS, FUSEBALLS, PULSARS, PULSARS]; rollValue = 3 + 0 = 3 -> PULSARS
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 3))
@@ -1759,6 +1847,7 @@ class GameReducerTest {
             nextTankerSpawnLane = 6,
             enemies = emptyList(),
             enemiesSpawnedThisLevel = 0,
+            waveEnemiesRemaining = 1,
         )
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
 

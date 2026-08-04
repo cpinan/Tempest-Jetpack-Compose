@@ -4,13 +4,135 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.uikit.TempestColors
+
+/**
+ * Vector silhouettes for the player and each enemy type (development_plan.md Phase 14c), each
+ * drawn in the entity's own outward/perpendicular basis -- laneDir is the unit vector pointing
+ * from the tube center toward this lane's rim, perp is laneDir rotated 90 degrees -- so every
+ * shape stays correctly oriented no matter which lane it's on. Silhouettes follow the real
+ * arcade's vector sprites as described in Wikipedia's Tempest article: a claw for the player,
+ * a linked chevron pair for Flipper, a wavy line for Pulsar, a sphere with tendrils for Fuseball,
+ * a spiral for Spiker, and a rhomboid for Tanker.
+ */
+private fun DrawScope.drawClaw(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
+    val w = 13f
+    val p1 = point + perp * w
+    val p2 = point + perp * (w * 0.5f) - laneDir * 16f
+    val p3 = point - laneDir * 6f
+    val p4 = point - perp * (w * 0.5f) - laneDir * 16f
+    val p5 = point - perp * w
+    val path = Path().apply {
+        moveTo(p1.x, p1.y)
+        lineTo(p2.x, p2.y)
+        lineTo(p3.x, p3.y)
+        lineTo(p4.x, p4.y)
+        lineTo(p5.x, p5.y)
+        close()
+    }
+    drawPath(path, color = color, style = Stroke(width = 2.5f))
+}
+
+private fun DrawScope.drawFlipper(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
+    val w = 10f
+    val d = 8f
+    val pts = listOf(-1f, -0.5f, 0f, 0.5f, 1f).mapIndexed { i, t ->
+        val depthOffset = if (i % 2 == 1) -d else 0f
+        point + perp * (w * t) + laneDir * depthOffset
+    }
+    val path = Path().apply {
+        moveTo(pts[0].x, pts[0].y)
+        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+    }
+    drawPath(path, color = color, style = Stroke(width = 2.5f))
+}
+
+private fun DrawScope.drawPulsar(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
+    val w = 11f
+    val amp = 5f
+    val steps = 6
+    val pts = (0..steps).map { i ->
+        val t = (i.toFloat() / steps) * 2f - 1f  // -1..1
+        val depthOffset = amp * sin(t * PI).toFloat()
+        point + perp * (w * t) + laneDir * depthOffset
+    }
+    val path = Path().apply {
+        moveTo(pts[0].x, pts[0].y)
+        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+    }
+    drawPath(path, color = color, style = Stroke(width = 2.5f))
+}
+
+private fun DrawScope.drawFuseball(point: Offset, color: Color) {
+    // Radially symmetric -- no lane orientation needed, unlike the other shapes.
+    val r = 6f
+    drawCircle(color = color, radius = r, center = point, style = Stroke(width = 2f))
+    val tendrilCount = 6
+    val tendrilLen = 5f
+    for (k in 0 until tendrilCount) {
+        val angle = (2.0 * PI * k / tendrilCount).toFloat()
+        val dir = Offset(cos(angle), sin(angle))
+        drawLine(color = color, start = point + dir * r, end = point + dir * (r + tendrilLen), strokeWidth = 2f)
+    }
+}
+
+private fun DrawScope.drawSpiker(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
+    val turns = 1.5f
+    val maxR = 9f
+    val steps = 16
+    val pts = (0..steps).map { i ->
+        val t = i.toFloat() / steps
+        val angle = t * turns * 2f * PI.toFloat()
+        val r = t * maxR
+        point + laneDir * (r * cos(angle)) + perp * (r * sin(angle))
+    }
+    val path = Path().apply {
+        moveTo(pts[0].x, pts[0].y)
+        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+    }
+    drawPath(path, color = color, style = Stroke(width = 2f))
+}
+
+private fun DrawScope.drawTanker(point: Offset, laneDir: Offset, perp: Offset, color: Color) {
+    val a = 12f  // half-length along laneDir
+    val b = 8f   // half-width along perp
+    val p1 = point + laneDir * a
+    val p2 = point + perp * b
+    val p3 = point - laneDir * a
+    val p4 = point - perp * b
+    val path = Path().apply {
+        moveTo(p1.x, p1.y)
+        lineTo(p2.x, p2.y)
+        lineTo(p3.x, p3.y)
+        lineTo(p4.x, p4.y)
+        close()
+    }
+    drawPath(path, color = color, style = Stroke(width = 2.5f))
+}
+
+/** laneDir is the unit vector from tube center toward this lane's rim; web.vertices[lane] already
+ * points the right way but isn't unit length for starWeb's shorter inner spokes (magnitude there
+ * intentionally matches the spoke's rim distance for positioning), so shape orientation needs its
+ * own normalized copy to keep every silhouette a consistent on-screen size. */
+private fun laneBasis(web: WebShape, lane: Int): Pair<Offset, Offset> {
+    val raw = web.vertices[lane]
+    val dist = raw.getDistance()
+    val laneDir = if (dist > 0f) raw / dist else Offset(0f, -1f)
+    val perp = Offset(-laneDir.y, laneDir.x)
+    return laneDir to perp
+}
 
 /**
  * Renderer for the Tempest tube web and player position.
@@ -131,37 +253,34 @@ fun TubeRenderer(
             }
         }
 
-        // Draw enemies -- color keyed by type so Spiker is visually distinct from Flipper
+        // Draw enemies -- distinct vector silhouette per type (Phase 14c) so Flipper/Spiker/
+        // Fuseball/Pulsar/Tanker read as different creatures, not same-shape/different-color dots.
         for (enemy in enemies) {
             if (enemy.lane in web.vertices.indices) {
                 val point = screenCenter + web.vertices[enemy.lane] * scale * enemy.depth
-                val color = when (enemy) {
-                    is Enemy.Flipper -> TempestColors.Amber
-                    is Enemy.Spiker -> TempestColors.CyanDim
-                    is Enemy.Fuseball -> TempestColors.Ink
-                    is Enemy.Pulsar -> when (enemy.pulseState) {
-                        PulsarPulseState.Idle -> TempestColors.InkDim
-                        PulsarPulseState.Charging -> TempestColors.Amber
-                        PulsarPulseState.Discharging -> TempestColors.Cyan
+                val (laneDir, perp) = laneBasis(web, enemy.lane)
+                when (enemy) {
+                    is Enemy.Flipper -> drawFlipper(point, laneDir, perp, TempestColors.Amber)
+                    is Enemy.Spiker -> drawSpiker(point, laneDir, perp, TempestColors.CyanDim)
+                    is Enemy.Fuseball -> drawFuseball(point, TempestColors.Ink)
+                    is Enemy.Pulsar -> {
+                        val color = when (enemy.pulseState) {
+                            PulsarPulseState.Idle -> TempestColors.InkDim
+                            PulsarPulseState.Charging -> TempestColors.Amber
+                            PulsarPulseState.Discharging -> TempestColors.Cyan
+                        }
+                        drawPulsar(point, laneDir, perp, color)
                     }
-                    is Enemy.Tanker -> TempestColors.InkFaint
+                    is Enemy.Tanker -> drawTanker(point, laneDir, perp, TempestColors.InkFaint)
                 }
-                drawCircle(
-                    color = color,
-                    radius = 9f,
-                    center = point,
-                )
             }
         }
 
-        // Draw player marker at the current lane's rim vertex
+        // Draw player marker (claw) at the current lane's rim vertex
         if (projectedVertices.isNotEmpty() && playerLane in projectedVertices.indices) {
             val playerPosition = projectedVertices[playerLane]
-            drawCircle(
-                color = TempestColors.Magenta,
-                radius = 10f,
-                center = playerPosition,
-            )
+            val (laneDir, perp) = laneBasis(web, playerLane)
+            drawClaw(playerPosition, laneDir, perp, TempestColors.Magenta)
         }
     }
 }

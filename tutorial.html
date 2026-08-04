@@ -350,7 +350,7 @@
       <a class="nav-item" data-status="done" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
       <a class="nav-item" data-status="done" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
       <a class="nav-item" data-status="done" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
+      <a class="nav-item" data-status="done" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Testing pass</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>Stretch goals</span></a>
     </div>
@@ -2775,11 +2775,192 @@ val tubeColor = TempestColors.TubePalette[paletteIndex.mod(TempestColors.TubePal
 
     <section class="phase" id="phase-14">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 14</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 14</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Polish pass</h2>
-        <p class="phase-goal">Glow upgrade, particles, screen shake, fuller warp animation.</p>
+        <p class="phase-goal">A real HUD, a control legend, distinct vector shapes per entity, and
+          a correctness fix that had been quietly blocking level-clears — three UX gaps and one
+          bug, all found the same way: playing the actual build.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 14.</div></div>
+
+      <div class="content-col">
+        <h3>This chapter didn't start from the dev plan — it started from playing the game</h3>
+        <p>
+          Every prior chapter began with a spec section. This one began with feedback after
+          actually playing the Chapter 13 build: <em>"this does not look at all as the atari game.
+          I do not understand how to move, shoot, play, the enemies are not like the game"</em>,
+          followed by a second report once the mechanics were explained — <em>"I do not understand
+          the constraints to move to the next level."</em> That second complaint turned out to name
+          a real bug, not a UX gap, and re-scoped this chapter from "make it feel better" into "make
+          it feel better <em>and</em> fix why levels basically never clear."
+        </p>
+
+        <h3>The bug: five spawners, no shared budget, so the field can never truly empty</h3>
+        <p>
+          Since Chapter 11, each of the 5 enemy types has spawned on its own independent timer,
+          forever, for as long as the level is in <code>Playing</code> status. Chapter 8's warp
+          trigger only ever checked one thing: is <code>enemies</code> empty right now? With 5
+          perpetual spawners running in parallel, the field can go empty for a single frame between
+          one enemy's destruction and the next spawn firing — but it almost never <em>stays</em>
+          empty long enough to feel like "the level is cleared," and mathematically there is no
+          point at which spawning actually stops. The real arcade's levels are finite waves; this
+          build's levels were, structurally, infinite.
+        </p>
+        <p>
+          The fix is a shared budget every spawner has to respect, sized by level tier the same way
+          Tanker's cargo already scales with tier:
+        </p>
+        <pre><code>private fun waveSizeFor(tier: Int): Int = (8 + tier * 3).coerceAtMost(30)</code></pre>
+        <p>
+          <code>waveEnemiesRemaining</code> is set from this formula on <code>StartGame</code> and
+          on every warp completion, and every one of the 5 spawn branches in the <code>Tick</code>
+          pipeline gained the same two-line change — an extra <code>&amp;&amp; waveEnemiesRemaining
+          &gt; 0</code> guard on the condition, and a <code>waveEnemiesRemaining -= 1</code> at the
+          end of the body:
+        </p>
+        <pre><code>if (enemySpawnTimer &lt;= 0f &amp;&amp; laneCount &gt; 0 &amp;&amp; waveEnemiesRemaining &gt; 0) {
+    // ...spawn the Flipper, as before...
+    waveEnemiesRemaining -= 1
+}</code></pre>
+        <p>
+          The warp-trigger condition itself (step 9) gained the matching other half — it no longer
+          fires on a momentarily-empty field, only once the whole wave has both spawned and been
+          cleared:
+        </p>
+        <pre><code>if (finalStatus == GameStatus.Playing &amp;&amp; enemiesAfterCapture.isEmpty() &amp;&amp;
+    enemiesSpawnedThisLevel &gt; 0 &amp;&amp; waveEnemiesRemaining &lt;= 0) {
+    // ...begin Warping, as before...
+}</code></pre>
+        <p class="dim">
+          The single easiest way to silently break a fix like this: compute
+          <code>waveEnemiesRemaining</code> correctly in a local <code>var</code> every tick, then
+          forget to add it to the final <code>state.copy(...)</code> at the bottom of the
+          <code>Playing</code> branch. It would type-check, every existing test would still pass
+          (none of them exercise the new field), and the decrement would simply never persist —
+          each tick would silently re-read the unchanged value from the previous state forever. This
+          exact omission happened while writing this chapter's diff, caught before committing by
+          re-reading the full change against the plan rather than trusting that "it compiled" meant
+          "it's wired up."
+        </p>
+
+        <h3>The HUD: replacing a debug-text dump with something a player can read mid-game</h3>
+        <p>
+          <code>GameScreen</code>'s overlay had been a raw <code>Column</code> of labeled debug
+          values since Chapter 1 (<code>"status: Playing"</code>, <code>"frameCount: 4821"</code>,
+          <code>"paletteIndex: 2"</code>) — useful for verifying reducer output during development,
+          useless for a player. It's replaced with score/level at the top, remaining lives as small
+          triangle glyphs (matching the player's own silhouette, not a bare digit), and a labeled
+          zapper-charge pip row:
+        </p>
+        <pre><code>Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    repeat(state.lives) {
+        BasicText(text = "▲", style = TextStyle(color = TempestColors.Green, fontSize = 16.sp))
+    }
+}</code></pre>
+        <p>
+          The debug <code>Start</code> button that had sat at the bottom of that column since before
+          <code>StartGame</code> was wired to <code>LaunchedEffect(startLevel)</code> is gone too —
+          dead scaffolding once the screen already auto-starts on entry.
+        </p>
+
+        <h3>The control legend: this app's controls are not the real cabinet's controls</h3>
+        <p>
+          The real arcade has a spinner knob and two clearly-labeled buttons — self-explanatory by
+          touch alone. This app substitutes a drag gesture for the spinner, and that substitution is
+          exactly what the "I do not understand how to move" feedback was about: the FIRE/ZAP
+          buttons were already labeled, but nothing on screen ever said what dragging did. Two
+          small, permanent (not a fading tutorial toast — simpler, and doesn't need extra state or a
+          timer edge case around level transitions) hints close that gap: <code>"(drag anywhere to
+          steer)"</code> under the HUD, and a one-word caption above each button —
+          <code>HOLD</code> above FIRE, <code>TAP</code> above ZAP — reinforcing the press-and-hold
+          vs. single-tap distinction between them.
+        </p>
+
+        <h3>Six distinct vector silhouettes, replacing six same-shape colored dots</h3>
+        <p>
+          Since Chapter 3, every entity — player, all 5 enemy types, spikes, projectiles — has
+          rendered as a plain <code>drawCircle</code>, distinguished only by color. That's what
+          "the enemies are not like the game" was about. Real Tempest gives every entity a distinct
+          silhouette; this chapter adds one per type, each built from the entity's own
+          outward/perpendicular basis so it stays correctly oriented regardless of which lane it's
+          on:
+        </p>
+        <pre><code>private fun laneBasis(web: WebShape, lane: Int): Pair&lt;Offset, Offset&gt; {
+    val raw = web.vertices[lane]
+    val dist = raw.getDistance()
+    val laneDir = if (dist &gt; 0f) raw / dist else Offset(0f, -1f)
+    val perp = Offset(-laneDir.y, laneDir.x)
+    return laneDir to perp
+}</code></pre>
+        <p>
+          <code>laneDir</code> deliberately re-normalizes <code>web.vertices[lane]</code> rather than
+          reusing it directly the way the existing spike-rendering code does — a star web's inner
+          vertices sit at 0.4× radius by design (Chapter 12), which is exactly correct for
+          *positioning* an entity at the right depth along a short spoke, but wrong for *orienting* a
+          shape, which needs a unit-length direction so every silhouette comes out the same
+          on-screen size no matter which lane or web shape it's drawn on.
+        </p>
+        <p>Per the Wikipedia description of the arcade's own vector sprites:</p>
+        <ul>
+          <li><strong>Player — claw:</strong> a 5-point notched path, flat base at the rim, two
+            pincer tips pulled inward toward the tube center with a shallower notch between them.</li>
+          <li><strong>Flipper — linked chevron pair:</strong> a 5-point zigzag across the
+            perpendicular axis, alternating points pulled inward — two connected "V" notches.</li>
+          <li><strong>Pulsar — wavy line:</strong> the same zigzag idea generalized to 7 points on a
+            <code>sin()</code> curve, alternating inward <em>and</em> outward instead of only
+            inward, reading as a smooth wave rather than Flipper's sharp chevrons.</li>
+          <li><strong>Fuseball — sphere with tendrils:</strong> a stroked circle plus 6 short lines
+            radiating outward from its edge — the only shape that doesn't need lane orientation at
+            all, being radially symmetric.</li>
+          <li><strong>Spiker — spiral:</strong> a 17-point polyline walking <code>r = t · maxR</code>
+            outward while <code>angle = t · 1.5 turns</code>, the only curved, multi-turn silhouette
+            of the six — visually distinct from every straight-line shape around it.</li>
+          <li><strong>Tanker — rhomboid:</strong> a plain 4-point diamond, elongated along the lane
+            axis and deliberately the largest silhouette, matching its role as the one enemy that
+            splits into two more on death.</li>
+        </ul>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Not delegated — matches <code>delegation_plan.md</code> §1's rule that "feel" work
+          needs direct judgment, not a checklist a cheap model can verify. Independently rebuilt
+          after each of the three parts (wave-cap fix, HUD, vector shapes); 6 new reducer tests
+          target the wave-cap mechanic specifically (spawn blocked at
+          <code>waveEnemiesRemaining == 0</code> even when a type's own timer has expired; warp does
+          <em>not</em> trigger while budget remains even with a momentarily-empty field;
+          <code>StartGame</code>/warp-completion set the tier-scaled budget correctly at tier 0, tier
+          1, and the tier-8+ cap). All 124 tests green (118 reducer + 6 <code>LevelFactoryTest</code>,
+          up from 112). On-device on a real Pixel 8 Pro API 33 emulator: the new HUD and
+          <code>(drag anywhere to steer)</code> / <code>HOLD</code> / <code>TAP</code> legend render
+          correctly from the Menu→Game transition; a live play session visually confirmed 4 of the
+          6 new silhouettes distinctly on screen at once — the player's claw, a Flipper's chevron
+          pair, a Fuseball's sphere-with-tendrils, and an early-stage Spiker spiral, each a genuinely
+          different shape, not just a different color. Pulsar (4s spawn timer) and Tanker (5s) didn't
+          get caught in the same short-lived session before the player died — same capture friction
+          documented since Chapter 7 — so those two rest on code review plus the exhaustive
+          per-<code>Enemy</code>-subtype <code>when</code> dispatch (a missing branch there is a
+          compile error, not a silent gap) rather than a live screenshot, the same evidentiary
+          substitution Chapter 11 already made for these same two types.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>A level's enemy wave is provably finite and warp is reachable — confirmed by the
+              wave-cap unit tests, not just by code inspection.</li>
+            <li>A first-time player can tell how to move without being told — confirmed by the
+              persistent on-screen legend, since the drag gesture itself has no other affordance.</li>
+            <li>Every enemy type (and the player) has a silhouette distinct from a plain circle,
+              matching the real arcade's described shapes — confirmed by code review of all 6
+              <code>draw*</code> functions and directly observed on-device for 4 of the 6.</li>
+            <li>All 124 reducer/level-factory tests pass (112 prior + 6 new wave-cap tests + the
+              pre-existing 6 <code>LevelFactoryTest</code> — no regressions from either the spawner
+              guard or the render rewrite).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-15">

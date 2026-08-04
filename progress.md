@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 27 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 14/17 chapters written
+**Last updated:** 2026-08-04 · **Repo:** git initialized, 28 commits, builds green
+(`./gradlew build` passing) · **Tutorial:** 15/17 chapters written
 
 ---
 
@@ -31,11 +31,19 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 
 | 13 | Audio + haptics: `GameEffect` gains `PlaySound(SoundId)`/`Vibrate(HapticPattern)` (spec.md §7.1's originally-specified shape, unused until now), emitted from ~10 points across the reducer (fire, per-type enemy destruction via new `soundFor()` mirroring `scoreFor()`'s exhaustive dispatch, spike hit, Fuseball jump, Pulsar charge telegraph, warp completion vs. level-clear as two distinct cues at two distinct moments, every life lost regardless of cause + an additional GameOver cue on the fatal hit) with zero changes to any gameplay math. No real audio assets exist in this environment, so `SoundEngine` synthesizes distinct tones via `android.media.ToneGenerator` instead of a silent stub — genuinely-functioning placeholder feedback, swappable for real `SoundPool` assets later without touching any call site (same category of pragmatic named-deviation as Ch2's glow-technique correction). Haptics scoped narrow per dev plan (capture/death + zapper use only) via `VibrationEffect` directly, gated by a new `VIBRATE` manifest permission. `GameViewModel` gains `SoundEngine` via the existing manual-DI factory, released in `onCleared()`. 12 new reducer tests (112 total) | Haiku (delegated) | Byte-for-byte match across every emission site in a genuinely large diff, plus the new `SoundEngine`/`GameViewModel`/`GameScreen` wiring and the manifest permission. One phrase in the delegate's own summary ("+ Vibrate if Tanker splits") looked like an undisclosed addition on first read — grepped the actual diff specifically for it and found nothing there, imprecise report wording, not a real deviation; checked rather than assumed. Independently rebuilt, 112/112 green. On-device: a real session exercising fire/zapper/capture/game-over-with-new-high-score in one run produced zero exceptions in logcat across any of those effect paths, and every pre-existing UI element still behaved correctly with the new effect plumbing layered in. Cannot literally confirm audible tones from a screenshot — stated as a real limit of this verification pass, not glossed over |
 
+| 14 | Polish pass, re-scoped from user feedback rather than the dev plan's original bullet list ("glow upgrade, particles, screen shake"): playing the Chapter 13 build surfaced two UX gaps ("I do not understand how to move, shoot, play, the enemies are not like the game") and, from a closer read of Tempest's real rules, a genuine correctness bug ("I do not understand the constraints to move to the next level") — user explicitly chose to fold the bug fix into this phase rather than patch it standalone. **(a) Wave-cap fix:** the 5 independent per-type spawn timers (Ch11) ran forever in parallel with no shared cap, so the field could go momentarily empty between spawns but the level could never provably *clear* — new `waveEnemiesRemaining` budget (`waveSizeFor(tier) = min(8+3·tier, 30)`), set on `StartGame`/warp-completion, checked-and-decremented by all 5 spawn branches, required to hit 0 (not just `enemies.isEmpty()`) before the Ch8 warp trigger fires. **(b) Real HUD:** replaced the Ch1-era raw debug-text `Column` (`"status: Playing"`, `"frameCount: 4821"`) with score/level/lives-as-triangle-glyphs/labeled zapper pips, removed the dead debug `Start` button. **(c) Control legend:** `"(drag anywhere to steer)"` + `HOLD`/`TAP` captions above the FIRE/ZAP buttons — this app substitutes a drag gesture for the real cabinet's spinner, and nothing previously signaled that on screen. **(d) Distinct vector shapes:** all 6 entities (player + 5 enemy types) get a real silhouette instead of a colored `drawCircle` — claw (player), linked chevron pair (Flipper), wavy line (Pulsar), sphere+tendrils (Fuseball), spiral (Spiker), rhomboid (Tanker) — each drawn in a per-lane outward/perpendicular basis (`laneBasis()`, re-normalizing `web.vertices[lane]` since star-web inner spokes are intentionally shorter for *positioning* but wrong for *orienting* a shape). 6 new reducer tests targeting the wave-cap mechanic specifically (124 total: 118 reducer + 6 `LevelFactoryTest`) | **Sonnet** (not delegated, per plan) | Independently rebuilt after each of the 3 sub-parts, 124/124 green throughout, zero regressions. On-device on a real Pixel 8 Pro API 33 emulator (the project's usual `tools/emulator` launch path is broken in this SDK install — `Qt library not found`/wrong relative `qemu` path — worked around by launching `$ANDROID_HOME/emulator/emulator` directly instead): confirmed the new HUD and full control legend render correctly from Menu→Game, and visually confirmed 4 of the 6 new silhouettes distinctly on screen in one live session (player claw, Flipper chevron pair, Fuseball sphere+tendrils, an early-stage Spiker spiral) — genuinely different shapes, not just different colors. Pulsar (4s spawn timer) and Tanker (5s) didn't spawn before the player died in the same short session — same on-device capture friction documented since Chapter 7 — so those two rest on code review of the exhaustive per-`Enemy`-subtype `when` dispatch (a missing branch is a compile error, not a silent gap), the same evidentiary substitution Chapter 11 already made for these same two types. Caught one real near-miss while writing the wave-cap diff: computing `waveEnemiesRemaining` correctly in a local `var` every tick but forgetting to add it to the final `state.copy(...)` — would have type-checked and passed every existing test silently while doing nothing, caught by re-reading the diff against the plan rather than trusting compilation |
+
 This completes the 9→13 multi-phase session run: game over/high-score/SkillStep, superzapper, the
 full 5-enemy roster, 7 web shapes with palette recoloring, and audio/haptics all landed in one
 continuous session, each phase independently reviewed, rebuilt, and (where practical) verified
 on-device before the next one started. 27 commits total across the whole project; reducer tests
 grew from 41 (end of Phase 8) to 112 across this run alone.
+
+**Phase 14 landed in a separate, later session**, triggered by user feedback after actually
+playing the Chapter 13 build rather than by working down the dev-plan bullet list — see the Phase
+14 row above for the full wave-cap-fix/HUD/control-legend/vector-shapes breakdown. Reducer tests
+grew from 112 to 118 (124 total with `LevelFactoryTest`); 28 commits total across the whole
+project.
 
 Phase 0/1 tutorial chapters were written *before* implementation and matched the shipped code
 exactly. Phases 2-7's chapters were written *after*, from the real (and reviewed/corrected) code.
@@ -98,11 +106,16 @@ SkillStep level persist for real via DataStore across app restarts (verified wit
 relaunch, not just within a session). Superzapper (2 charges/level, full-clear then random-kill)
 is wired end to end with a ZAP button and HUD pip indicator. Full 5-enemy roster is live — Flipper,
 Spiker, Fuseball, Pulsar, Tanker all spawnable, each with distinct movement/capture/scoring rules
-and its own independent spawn timer; Tanker's cargo shifts with difficulty tier. 7 web shapes cycle
-(closed and open), and the tube recolors from a 4-hue palette every 16 levels. Every `GameEffect`
-now produces real (if placeholder-tone) sound, and capture/death/zapper produce haptics. First full
-playable core loop, start to finish, with its full intended cast of threats, visible level variety,
-and audible/tactile feedback throughout.
+and its own independent spawn timer, all 5 now sharing one tier-scaled `waveEnemiesRemaining`
+budget per level so warp is actually reachable instead of the spawners running forever; Tanker's
+cargo shifts with difficulty tier. 7 web shapes cycle (closed and open), and the tube recolors from
+a 4-hue palette every 16 levels. Every `GameEffect` now produces real (if placeholder-tone) sound,
+and capture/death/zapper produce haptics. The HUD is a real score/level/lives/zapper readout with a
+persistent control legend (not a debug-text dump), and every entity — player + all 5 enemy types —
+renders as its own distinct vector silhouette (claw/chevron-pair/wavy-line/sphere-with-tendrils/
+spiral/rhomboid) instead of a colored circle. First full playable core loop, start to finish, with
+its full intended cast of threats, visible level variety, audible/tactile feedback, a readable HUD,
+and a genuinely clearable level structure throughout.
 
 ---
 
@@ -110,31 +123,35 @@ and audible/tactile feedback throughout.
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 14 | Polish pass: glow upgrade, particles, screen shake, fuller warp animation | **Sonnet** | Not delegated — feel isn't checklist-verifiable by a cheap model |
 | 15 | Testing pass: backfill reducer/nav coverage | Haiku | |
 | 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
 
-Tutorial chapters for phases 14–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
+Phase 14's original scope (glow upgrade via `RenderEffect`, particle bursts, screen shake, a fuller
+warp flythrough animation, attract-mode idle loop) did **not** get built — the phase was re-scoped
+in-flight to a wave-cap correctness fix + HUD + control legend + vector shapes instead, driven by
+direct user feedback after playing the build. That original glow/particles/shake scope is still
+open and could become a Phase 16-style à la carte item later if revisited.
+
+Tutorial chapters for phases 15–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
 gets written for real once its phase is built and reviewed, per the workflow in `delegation_plan.md` §3.
 
 ---
 
 ## Next action — resume here
 
-**Phase 14 (polish pass), not yet started.** The 9→13 multi-phase session run (game over/high
-score/SkillStep, superzapper, full enemy roster, web shapes/palette, audio/haptics) is complete as
-of this update — this is genuinely the next phase, not a resume-mid-run pointer.
+**Phase 15 (testing pass), not yet started.** Phase 14 (wave-cap fix + real HUD + control legend +
+distinct vector shapes, re-scoped from user feedback rather than the original glow/particles/shake
+bullet list) landed in its own session and is complete as of this update.
 
-**Not delegated to Haiku, deliberately** (see `delegation_plan.md` §1): "feels good to play" isn't
-checklist-verifiable by a cheap model the way every prior phase's exact algorithms were — this one
-needs a human or a stronger model actually playing it and judging. To resume: read this file, then
-spec.md's polish-pass section and development_plan.md's Phase 14 section (`RenderEffect` glow
-upgrade for API 31+ with the existing layered-`DrawScope` technique as the already-working
-fallback; particle burst on enemy/player death; screen shake on capture/death; a fuller warp
-flythrough animation upgrading Chapter 8's simple radial-zoom placeholder; attract-mode idle loop on
-Splash/Menu as a stretch item within the phase). This is open-ended by design ("Done when: it's fun
-to play for 5+ minutes, not just functionally correct") — worth playing the current build for a
-while first to form an actual opinion about what needs the most work, rather than mechanically
-working through the dev-plan bullet list in order. Everything currently in `app/`, `spec.md`,
-`development_plan.md`, `delegation_plan.md`, `tutorial.html`, and this file is committed
-(`git log --oneline` for history) — `git status` should be clean.
+To resume: read this file, then spec.md's testing-pass section and development_plan.md's Phase 15
+section. Scope is backfilling reducer/nav coverage across everything built so far — this is a good
+candidate to actually delegate to Haiku per `delegation_plan.md` (unlike Phase 14, test-writing
+against an already-correct, already-reviewed implementation is checklist-verifiable: does this
+input produce this exact output). Worth a quick audit first of which behaviors currently have zero
+or thin coverage (nav transitions, `GameViewModel`'s effect-collection wiring, and DataStore
+persistence round-trips are the most likely gaps — the reducer itself already has 118 tests) rather
+than assuming uniform gaps. Phase 14's original glow/particles/screen-shake/warp-flythrough scope
+is still open and undone — see the Remaining table note above — and could be picked up later as its
+own pass if revisited. Everything currently in `app/`, `spec.md`, `development_plan.md`,
+`delegation_plan.md`, `tutorial.html`, and this file is committed (`git log --oneline` for history)
+— `git status` should be clean.

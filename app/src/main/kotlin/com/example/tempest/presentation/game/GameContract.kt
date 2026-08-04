@@ -47,6 +47,12 @@ data class GameState(
     val nextTankerSpawnLane: Int = 0,
     val spikes: Map<Int, Float> = emptyMap(),
     val enemiesSpawnedThisLevel: Int = 0,
+    /** How many more enemies (of any type) may still spawn this level, tier-scaled at level start
+     * (see GameReducer.waveSizeFor). All 5 per-type spawners share this one budget -- without it
+     * they'd spawn forever in parallel and the field could never actually go empty, so a level
+     * could never be cleared. Defaults to 0 (already exhausted) so hand-built GameState fixtures
+     * in tests don't need to know about it unless they're specifically testing wave behavior. */
+    val waveEnemiesRemaining: Int = 0,
     val warpTimerSec: Float = 0f,
     val highScoreAtStart: Int = 0,
     val isNewHighScore: Boolean = false,

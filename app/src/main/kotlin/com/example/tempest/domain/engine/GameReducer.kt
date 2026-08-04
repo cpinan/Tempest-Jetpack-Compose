@@ -91,6 +91,13 @@ object GameReducer {
         return pool[rollValue.mod(pool.size)]
     }
 
+    /** How many enemies (total, across all 5 types) spawn this level before the wave is exhausted
+     * and the field can actually go empty -- tier-scaled so it keeps pace with difficulty, capped
+     * so it never becomes an unreasonable grind. Without a shared budget like this, the 5
+     * independent per-type spawners run forever in parallel and the field can never truly clear,
+     * which made "warp to the next level" nearly unreachable in practice (Phase 14 fix). */
+    private fun waveSizeFor(tier: Int): Int = (8 + tier * 3).coerceAtMost(30)
+
     /** A Tanker splits into two enemies of its cargo type at its own lane/depth, whether it was
      * destroyed by a projectile or reached the rim un-shot (spec.md §3). Consumes 2 ids starting
      * at `nextId`. */
@@ -138,6 +145,7 @@ object GameReducer {
                     nextProjectileId = 0L,
                     spikes = (0 until web.vertices.size).associateWith { 0f },
                     enemiesSpawnedThisLevel = 0,
+                    waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
                     warpTimerSec = 0f,
                     highScoreAtStart = intent.highScoreAtStart,
                     isNewHighScore = false,
@@ -284,6 +292,7 @@ object GameReducer {
                                 fireCooldownSec = 0f,
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
+                                waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
                                 warpTimerSec = 0f,
                                 zapperCharges = 2,
                                 lastFrameTimeNanos = intent.frameTimeNanos,
@@ -307,6 +316,11 @@ object GameReducer {
                     // happens before spawning. Every later step still just reads/increments this
                     // same variable exactly as before.
                     var nextEnemyId = state.nextEnemyId
+
+                    // Shared per-level enemy budget (Phase 14) -- all 5 spawn steps below check
+                    // and decrement this same counter, so the wave is finite and actually
+                    // clearable instead of 5 independent spawners running forever in parallel.
+                    var waveEnemiesRemaining = state.waveEnemiesRemaining
 
                     // Effects accumulated across the whole tick (spec.md §14) -- appended to at each
                     // decision point below, same mutable-accumulator-inside-a-transform style already
@@ -431,7 +445,7 @@ object GameReducer {
                     var enemiesAfterSpawn: List<Enemy> = enemiesAfterRimSplitMutable
                     var nextSpawnLane = state.nextSpawnLane
                     var enemiesSpawnedThisLevel = state.enemiesSpawnedThisLevel
-                    if (enemySpawnTimer <= 0f && laneCount > 0) {
+                    if (enemySpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Flipper(
                             id = nextEnemyId, lane = nextSpawnLane, depth = 0f, flipCooldown = FLIP_COOLDOWN_SEC,
                         )
@@ -439,13 +453,14 @@ object GameReducer {
                         nextSpawnLane = (nextSpawnLane + 1).mod(laneCount)
                         enemySpawnTimer = SPAWN_INTERVAL_SEC
                         enemiesSpawnedThisLevel += 1
+                        waveEnemiesRemaining -= 1
                     }
 
                     // 5b. Spiker spawn -- independent timer from Flipper's (spec.md §11 sub-phase notes;
                     //     a later sub-phase consolidates all per-type timers into one weighted spawner).
                     var spikerSpawnTimer = state.spikerSpawnTimerSec - dtSec
                     var nextSpikerSpawnLane = state.nextSpikerSpawnLane
-                    if (spikerSpawnTimer <= 0f && laneCount > 0) {
+                    if (spikerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Spiker(
                             id = nextEnemyId, lane = nextSpikerSpawnLane, depth = 0f, direction = 1,
                         )
@@ -453,12 +468,13 @@ object GameReducer {
                         nextSpikerSpawnLane = (nextSpikerSpawnLane + 1).mod(laneCount)
                         spikerSpawnTimer = SPIKER_SPAWN_INTERVAL_SEC
                         enemiesSpawnedThisLevel += 1
+                        waveEnemiesRemaining -= 1
                     }
 
                     // 5c. Fuseball spawn -- independent timer, same pattern as 5b.
                     var fuseballSpawnTimer = state.fuseballSpawnTimerSec - dtSec
                     var nextFuseballSpawnLane = state.nextFuseballSpawnLane
-                    if (fuseballSpawnTimer <= 0f && laneCount > 0) {
+                    if (fuseballSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Fuseball(
                             id = nextEnemyId, lane = nextFuseballSpawnLane, depth = 0f, jumpCooldown = FUSEBALL_JUMP_COOLDOWN_SEC,
                         )
@@ -466,12 +482,13 @@ object GameReducer {
                         nextFuseballSpawnLane = (nextFuseballSpawnLane + 1).mod(laneCount)
                         fuseballSpawnTimer = FUSEBALL_SPAWN_INTERVAL_SEC
                         enemiesSpawnedThisLevel += 1
+                        waveEnemiesRemaining -= 1
                     }
 
                     // 5d. Pulsar spawn -- independent timer, fixed depth, starts Idle.
                     var pulsarSpawnTimer = state.pulsarSpawnTimerSec - dtSec
                     var nextPulsarSpawnLane = state.nextPulsarSpawnLane
-                    if (pulsarSpawnTimer <= 0f && laneCount > 0) {
+                    if (pulsarSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Pulsar(
                             id = nextEnemyId, lane = nextPulsarSpawnLane, depth = PULSAR_SPAWN_DEPTH,
                             pulseState = PulsarPulseState.Idle, pulseTimer = PULSAR_IDLE_SEC,
@@ -480,12 +497,13 @@ object GameReducer {
                         nextPulsarSpawnLane = (nextPulsarSpawnLane + 1).mod(laneCount)
                         pulsarSpawnTimer = PULSAR_SPAWN_INTERVAL_SEC
                         enemiesSpawnedThisLevel += 1
+                        waveEnemiesRemaining -= 1
                     }
 
                     // 5e. Tanker spawn -- independent timer, cargo chosen by difficulty tier.
                     var tankerSpawnTimer = state.tankerSpawnTimerSec - dtSec
                     var nextTankerSpawnLane = state.nextTankerSpawnLane
-                    if (tankerSpawnTimer <= 0f && laneCount > 0) {
+                    if (tankerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0) {
                         val tier = LevelFactory.difficultyTierFor(state.level)
                         val cargo = cargoFor(tier, intent.randomSeed + nextEnemyId.toInt())
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Tanker(
@@ -495,6 +513,7 @@ object GameReducer {
                         nextTankerSpawnLane = (nextTankerSpawnLane + 1).mod(laneCount)
                         tankerSpawnTimer = TANKER_SPAWN_INTERVAL_SEC
                         enemiesSpawnedThisLevel += 1
+                        waveEnemiesRemaining -= 1
                     }
 
                     // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both
@@ -582,19 +601,23 @@ object GameReducer {
                         tickEffects += GameEffect.PlaySound(SoundId.GameOver)
                     }
 
-                    // 9. Warp trigger: once at least one enemy has spawned this level and the field is
-                    //    empty, begin the warp. Spike-on-warp check (spec.md §12 step 3): if the
-                    //    player's current lane's spike is lethal at the exact moment warp triggers,
-                    //    apply the same one-life penalty as a lethal Drag transition (GameOver takes
-                    //    precedence over Warping if this brings lives to 0). The level still warps in
-                    //    the surviving-lives case -- our simplified single-timer model has no separate
-                    //    "retry", the life cost IS the retry cost. Clearing the field plays LevelClear;
-                    //    the Warp sound itself plays later, when the warp actually completes (see the
-                    //    GameStatus.Warping branch above).
+                    // 9. Warp trigger: once the level's whole enemy wave has both spawned AND been
+                    //    cleared (waveEnemiesRemaining <= 0, not just "nothing on screen right
+                    //    now" -- that guard alone would trigger between spawns even mid-level,
+                    //    Phase 14 fix), begin the warp. Spike-on-warp check (spec.md §12 step 3): if
+                    //    the player's current lane's spike is lethal at the exact moment warp
+                    //    triggers, apply the same one-life penalty as a lethal Drag transition
+                    //    (GameOver takes precedence over Warping if this brings lives to 0). The
+                    //    level still warps in the surviving-lives case -- our simplified
+                    //    single-timer model has no separate "retry", the life cost IS the retry
+                    //    cost. Clearing the field plays LevelClear; the Warp sound itself plays
+                    //    later, when the warp actually completes (see the GameStatus.Warping
+                    //    branch above).
                     var finalStatus = newStatus
                     var finalLives = lives
                     var warpTimer = 0f
-                    if (finalStatus == GameStatus.Playing && enemiesAfterCapture.isEmpty() && enemiesSpawnedThisLevel > 0) {
+                    if (finalStatus == GameStatus.Playing && enemiesAfterCapture.isEmpty() &&
+                        enemiesSpawnedThisLevel > 0 && waveEnemiesRemaining <= 0) {
                         val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
                         if (currentLaneSpike >= SPIKE_DEATH_THRESHOLD) {
                             finalLives = (finalLives - 1).coerceAtLeast(0)
@@ -636,6 +659,7 @@ object GameReducer {
                         isNewHighScore = isNewHighScore,
                         spikes = spikesAfterShooting.toMap(),
                         enemiesSpawnedThisLevel = enemiesSpawnedThisLevel,
+                        waveEnemiesRemaining = waveEnemiesRemaining,
                         warpTimerSec = warpTimer,
                     ) to tickEffects.toList()
                     }
