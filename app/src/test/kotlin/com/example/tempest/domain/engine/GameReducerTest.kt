@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
+import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
 import com.example.tempest.presentation.game.GameStatus
@@ -764,5 +765,179 @@ class GameReducerTest {
         assertEquals(0, result.lives)
         assertEquals(GameStatus.GameOver, result.status)
         assertEquals(0f, result.warpTimerSec)   // no warp timer set, warp did not happen
+    }
+
+    // === Phase 9a Game Over / High Score Tests ===
+
+    @Test
+    fun `StartGame sets highScoreAtStart from the intent and resets isNewHighScore to false`() {
+        val initial = GameState(isNewHighScore = true, highScoreAtStart = 999)
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.StartGame(startLevel = 1, highScoreAtStart = 5000))
+
+        assertEquals(5000, result.highScoreAtStart)
+        assertEquals(false, result.isNewHighScore)
+    }
+
+    @Test
+    fun `A Tick while GameOver does not move enemies, spawn, or change score, but still advances frameCount`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.GameOver,
+            frameCount = 10,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            enemySpawnTimerSec = 0.001f,  // would spawn immediately if this status weren't gated
+            score = 250,
+            spikes = mapOf(0 to 0.3f),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(11, result.frameCount)
+        assertEquals(1, result.enemies.size)
+        assertEquals(0.5f, (result.enemies[0] as Enemy.Flipper).depth)  // unchanged, no movement
+        assertEquals(250, result.score)
+        assertEquals(0.3f, result.spikes[0])  // unchanged, no growth
+    }
+
+    @Test
+    fun `A Tick while Paused does not move enemies, spawn, or change score, but still advances frameCount`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Paused,
+            frameCount = 10,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            enemySpawnTimerSec = 0.001f,
+            score = 250,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(GameStatus.Paused, result.status)
+        assertEquals(11, result.frameCount)
+        assertEquals(1, result.enemies.size)
+        assertEquals(250, result.score)
+    }
+
+    @Test
+    fun `Lethal-spike Drag-death with score above highScoreAtStart sets isNewHighScore true`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(1, 0.95f) },
+            lives = 1,
+            score = 500,
+            highScoreAtStart = 100,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(true, result.isNewHighScore)
+    }
+
+    @Test
+    fun `Lethal-spike Drag-death with score at or below highScoreAtStart leaves isNewHighScore false`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(1, 0.95f) },
+            lives = 1,
+            score = 100,
+            highScoreAtStart = 500,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(false, result.isNewHighScore)
+    }
+
+    @Test
+    fun `Capture-death with score above highScoreAtStart sets isNewHighScore true`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 5, depth = 1f, flipCooldown = 1f)),
+            lives = 1,
+            score = 500,
+            highScoreAtStart = 100,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.lives)
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(true, result.isNewHighScore)
+    }
+
+    @Test
+    fun `Spike-on-warp-trigger death with score above highScoreAtStart sets isNewHighScore true`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 4,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            enemySpawnTimerSec = 5f,
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(4, 0.95f) },
+            lives = 1,
+            score = 500,
+            highScoreAtStart = 100,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.lives)
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(true, result.isNewHighScore)
+    }
+
+    @Test
+    fun `SubmitInitials while GameOver with a new high score emits SaveHighScore and clears isNewHighScore`() {
+        val initial = GameState(
+            status = GameStatus.GameOver,
+            isNewHighScore = true,
+            score = 12345,
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.SubmitInitials(initials = "ABC"))
+
+        assertEquals(false, result.isNewHighScore)
+        assertEquals(listOf(GameEffect.SaveHighScore(score = 12345, initials = "ABC")), effects)
+    }
+
+    @Test
+    fun `SubmitInitials when isNewHighScore is false is a no-op`() {
+        val initial = GameState(status = GameStatus.Playing, isNewHighScore = false, score = 999)
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.SubmitInitials(initials = "ABC"))
+
+        assertEquals(initial, result)
+        assertEquals(emptyList<GameEffect>(), effects)
+    }
+
+    @Test
+    fun `ExitToMenu always emits RequestExitToMenu and leaves state unchanged`() {
+        val initial = GameState(status = GameStatus.GameOver, score = 42)
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.ExitToMenu)
+
+        assertEquals(initial, result)
+        assertEquals(listOf(GameEffect.RequestExitToMenu), effects)
     }
 }

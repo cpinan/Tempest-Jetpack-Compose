@@ -9,11 +9,13 @@ import com.example.tempest.domain.model.WebShape
 const val WARP_DURATION_SEC = 1.2f
 
 sealed interface GameIntent {
-    data class StartGame(val startLevel: Int) : GameIntent
+    data class StartGame(val startLevel: Int, val highScoreAtStart: Int = 0) : GameIntent
     data class Drag(val deltaAngleDeg: Float) : GameIntent
     data object FireDown : GameIntent
     data object FireUp : GameIntent
     data class Tick(val frameTimeNanos: Long) : GameIntent
+    data class SubmitInitials(val initials: String) : GameIntent
+    data object ExitToMenu : GameIntent
 }
 
 data class GameState(
@@ -37,9 +39,13 @@ data class GameState(
     val spikes: Map<Int, Float> = emptyMap(),
     val enemiesSpawnedThisLevel: Int = 0,
     val warpTimerSec: Float = 0f,
+    val highScoreAtStart: Int = 0,
+    val isNewHighScore: Boolean = false,
 )
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }
 
-sealed interface GameEffect
-// empty for now — Chapter 6 adds PlaySound, this stays a marker interface until then
+sealed interface GameEffect {
+    data class SaveHighScore(val score: Int, val initials: String) : GameEffect
+    data object RequestExitToMenu : GameEffect
+}

@@ -48,6 +48,8 @@ object GameReducer {
                     spikes = (0 until web.vertices.size).associateWith { 0f },
                     enemiesSpawnedThisLevel = 0,
                     warpTimerSec = 0f,
+                    highScoreAtStart = intent.highScoreAtStart,
+                    isNewHighScore = false,
                 ) to emptyList()
             }
 
@@ -75,15 +77,25 @@ object GameReducer {
 
                         var lives = state.lives
                         var status = state.status
+                        var isNewHighScore = state.isNewHighScore
                         if (lane != state.playerLane) {
                             val spikeLength = state.spikes[lane] ?: 0f
                             if (spikeLength >= SPIKE_DEATH_THRESHOLD) {
                                 lives = (lives - 1).coerceAtLeast(0)
-                                if (lives <= 0) status = GameStatus.GameOver
+                                if (lives <= 0) {
+                                    status = GameStatus.GameOver
+                                    isNewHighScore = state.score > state.highScoreAtStart
+                                }
                             }
                         }
 
-                        state.copy(playerLane = lane, dragAccumulatorDeg = accumulator, lives = lives, status = status) to emptyList()
+                        state.copy(
+                            playerLane = lane,
+                            dragAccumulatorDeg = accumulator,
+                            lives = lives,
+                            status = status,
+                            isNewHighScore = isNewHighScore,
+                        ) to emptyList()
                     }
                 }
             }
@@ -94,6 +106,18 @@ object GameReducer {
             is GameIntent.FireUp ->
                 state.copy(isFiring = false) to emptyList()
 
+            is GameIntent.SubmitInitials -> {
+                if (state.status == GameStatus.GameOver && state.isNewHighScore) {
+                    state.copy(isNewHighScore = false) to
+                        listOf(GameEffect.SaveHighScore(state.score, intent.initials))
+                } else {
+                    state to emptyList()
+                }
+            }
+
+            is GameIntent.ExitToMenu ->
+                state to listOf(GameEffect.RequestExitToMenu)
+
             is GameIntent.Tick -> {
                 val dtSec = if (state.lastFrameTimeNanos == 0L) {
                     0f  // first-ever tick: no time has actually elapsed, don't apply a huge/bogus jump
@@ -102,182 +126,200 @@ object GameReducer {
                         .coerceIn(0f, 0.1f)  // clamp so e.g. resuming from background doesn't cause a spiral
                 }
 
-                if (state.status == GameStatus.Warping) {
-                    // Warp transition in progress: no movement/spawning/collisions while warping,
-                    // just count the timer down, then complete the level transition.
-                    val remaining = state.warpTimerSec - dtSec
-                    if (remaining > 0f) {
+                when (state.status) {
+                    GameStatus.GameOver, GameStatus.Paused -> {
+                        // Nothing plays while dead or paused: no movement, spawning, or collisions.
+                        // Only bookkeeping so dt stays sane if a future StartGame resumes Playing.
                         state.copy(
-                            warpTimerSec = remaining,
-                            lastFrameTimeNanos = intent.frameTimeNanos,
-                            frameCount = state.frameCount + 1,
-                        ) to emptyList()
-                    } else {
-                        val newLevel = state.level + 1
-                        val newWeb = LevelFactory.webFor(newLevel)
-                        state.copy(
-                            status = GameStatus.Playing,
-                            web = newWeb,
-                            level = newLevel,
-                            playerLane = 0,
-                            dragAccumulatorDeg = 0f,
-                            enemies = emptyList(),
-                            projectiles = emptyList(),
-                            enemySpawnTimerSec = 1f,
-                            nextSpawnLane = 0,
-                            fireCooldownSec = 0f,
-                            spikes = (0 until newWeb.vertices.size).associateWith { 0f },
-                            enemiesSpawnedThisLevel = 0,
-                            warpTimerSec = 0f,
                             lastFrameTimeNanos = intent.frameTimeNanos,
                             frameCount = state.frameCount + 1,
                         ) to emptyList()
                     }
-                } else {
 
-                val laneCount = state.web.vertices.size
-
-                // 1. Move existing projectiles toward the center, despawn ones that arrived
-                val projectileSpeed = 3.33f  // depth units/sec -> full rim-to-center traverse in ~0.3s
-                val movedProjectiles = state.projectiles
-                    .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
-                    .filter { it.depth > 0f }
-
-                // 2. Move existing enemies: climb toward rim (clamped at 1f), flip toward player's lane
-                //    once near the rim and off-cooldown
-                val movedEnemies = state.enemies.map { enemy ->
-                    when (enemy) {
-                        is Enemy.Flipper -> {
-                            val newDepth = (enemy.depth + FLIPPER_SPEED * dtSec).coerceAtMost(1f)
-                            var newLane = enemy.lane
-                            var newCooldown = enemy.flipCooldown - dtSec
-                            if (newDepth >= FLIP_THRESHOLD_DEPTH && newCooldown <= 0f &&
-                                newLane != state.playerLane && laneCount > 0) {
-                                newLane = stepTowardPlayer(newLane, state.playerLane, laneCount)
-                                newCooldown = FLIP_COOLDOWN_SEC
-                            }
-                            enemy.copy(depth = newDepth, lane = newLane, flipCooldown = newCooldown)
+                    GameStatus.Warping -> {
+                        // Warp transition in progress: no movement/spawning/collisions while warping,
+                        // just count the timer down, then complete the level transition.
+                        val remaining = state.warpTimerSec - dtSec
+                        if (remaining > 0f) {
+                            state.copy(
+                                warpTimerSec = remaining,
+                                lastFrameTimeNanos = intent.frameTimeNanos,
+                                frameCount = state.frameCount + 1,
+                            ) to emptyList()
+                        } else {
+                            val newLevel = state.level + 1
+                            val newWeb = LevelFactory.webFor(newLevel)
+                            state.copy(
+                                status = GameStatus.Playing,
+                                web = newWeb,
+                                level = newLevel,
+                                playerLane = 0,
+                                dragAccumulatorDeg = 0f,
+                                enemies = emptyList(),
+                                projectiles = emptyList(),
+                                enemySpawnTimerSec = 1f,
+                                nextSpawnLane = 0,
+                                fireCooldownSec = 0f,
+                                spikes = (0 until newWeb.vertices.size).associateWith { 0f },
+                                enemiesSpawnedThisLevel = 0,
+                                warpTimerSec = 0f,
+                                lastFrameTimeNanos = intent.frameTimeNanos,
+                                frameCount = state.frameCount + 1,
+                            ) to emptyList()
                         }
                     }
-                }
 
-                // 3. Spike growth: every lane's spike grows independently
-                val grownSpikes = state.spikes.mapValues { (_, length) ->
-                    (length + SPIKE_GROWTH_RATE * dtSec).coerceAtMost(1f)
-                }
+                    GameStatus.Playing -> {
 
-                // 4. Fire-rate-limited projectile spawn
-                val fireRateSec = 0.15f  // ~6.7 shots/sec while held
-                var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
-                var projectilesAfterSpawn = movedProjectiles
-                var nextId = state.nextProjectileId
-                if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
-                    projectilesAfterSpawn = projectilesAfterSpawn + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
-                    nextId += 1
-                    cooldown = fireRateSec
-                }
+                    val laneCount = state.web.vertices.size
 
-                // 5. Enemy spawn (timer-driven, cycles spawn lane deterministically)
-                var enemySpawnTimer = state.enemySpawnTimerSec - dtSec
-                var enemiesAfterSpawn = movedEnemies
-                var nextEnemyId = state.nextEnemyId
-                var nextSpawnLane = state.nextSpawnLane
-                var enemiesSpawnedThisLevel = state.enemiesSpawnedThisLevel
-                if (enemySpawnTimer <= 0f && laneCount > 0) {
-                    enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Flipper(
-                        id = nextEnemyId, lane = nextSpawnLane, depth = 0f, flipCooldown = FLIP_COOLDOWN_SEC,
-                    )
-                    nextEnemyId += 1
-                    nextSpawnLane = (nextSpawnLane + 1).mod(laneCount)
-                    enemySpawnTimer = SPAWN_INTERVAL_SEC
-                    enemiesSpawnedThisLevel += 1
-                }
+                    // 1. Move existing projectiles toward the center, despawn ones that arrived
+                    val projectileSpeed = 3.33f  // depth units/sec -> full rim-to-center traverse in ~0.3s
+                    val movedProjectiles = state.projectiles
+                        .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
+                        .filter { it.depth > 0f }
 
-                // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed, +score.
-                //    Each projectile can only destroy one enemy (track consumed projectile ids).
-                val destroyedProjectileIds = mutableSetOf<Long>()
-                var scoreGain = 0
-                val survivingEnemies = enemiesAfterSpawn.filter { enemy ->
-                    val hit = projectilesAfterSpawn.firstOrNull { p ->
-                        p.id !in destroyedProjectileIds && p.lane == enemy.lane &&
-                            kotlin.math.abs(p.depth - enemy.depth) < COLLISION_TOLERANCE
+                    // 2. Move existing enemies: climb toward rim (clamped at 1f), flip toward player's lane
+                    //    once near the rim and off-cooldown
+                    val movedEnemies = state.enemies.map { enemy ->
+                        when (enemy) {
+                            is Enemy.Flipper -> {
+                                val newDepth = (enemy.depth + FLIPPER_SPEED * dtSec).coerceAtMost(1f)
+                                var newLane = enemy.lane
+                                var newCooldown = enemy.flipCooldown - dtSec
+                                if (newDepth >= FLIP_THRESHOLD_DEPTH && newCooldown <= 0f &&
+                                    newLane != state.playerLane && laneCount > 0) {
+                                    newLane = stepTowardPlayer(newLane, state.playerLane, laneCount)
+                                    newCooldown = FLIP_COOLDOWN_SEC
+                                }
+                                enemy.copy(depth = newDepth, lane = newLane, flipCooldown = newCooldown)
+                            }
+                        }
                     }
-                    if (hit != null) {
-                        destroyedProjectileIds += hit.id
-                        scoreGain += FLIPPER_SCORE
-                        false  // enemy destroyed, don't keep it
-                    } else {
-                        true
-                    }
-                }
-                val survivingProjectiles = projectilesAfterSpawn.filter { it.id !in destroyedProjectileIds }
 
-                // 7. Spike-shooting: projectiles that survived enemy collision can hit spikes
-                //    A projectile whose depth <= spikeLength on a lane with spikeLength > 0 destroys the projectile
-                //    and damages the spike
-                val destroyedBySpikeIds = mutableSetOf<Long>()
-                var spikeScoreGain = 0
-                val spikesAfterShooting = grownSpikes.toMutableMap()
-                for (projectile in survivingProjectiles) {
-                    val spikeLength = spikesAfterShooting[projectile.lane] ?: 0f
-                    if (spikeLength > 0f && projectile.depth <= spikeLength) {
-                        spikesAfterShooting[projectile.lane] = (spikeLength - SPIKE_SEGMENT_LENGTH).coerceAtLeast(0f)
-                        spikeScoreGain += SPIKE_SHOOT_SCORE
-                        destroyedBySpikeIds += projectile.id
+                    // 3. Spike growth: every lane's spike grows independently
+                    val grownSpikes = state.spikes.mapValues { (_, length) ->
+                        (length + SPIKE_GROWTH_RATE * dtSec).coerceAtMost(1f)
                     }
-                }
-                val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }
 
-                // 8. Capture: any surviving enemy at the rim (depth >= 1f) on the player's exact lane costs a life
-                var lives = state.lives
-                val enemiesAfterCapture = survivingEnemies.filter { enemy ->
-                    val captured = enemy.depth >= 1f && enemy.lane == state.playerLane
-                    if (captured) lives -= 1
-                    !captured
-                }
-                lives = lives.coerceAtLeast(0)  // clamp to 0
-                val newStatus = if (lives <= 0) GameStatus.GameOver else state.status
-
-                // 9. Warp trigger: once at least one enemy has spawned this level and the field is
-                //    empty, begin the warp. Spike-on-warp check (spec.md §12 step 3): if the
-                //    player's current lane's spike is lethal at the exact moment warp triggers,
-                //    apply the same one-life penalty as a lethal Drag transition (GameOver takes
-                //    precedence over Warping if this brings lives to 0). The level still warps in
-                //    the surviving-lives case -- our simplified single-timer model has no separate
-                //    "retry", the life cost IS the retry cost.
-                var finalStatus = newStatus
-                var finalLives = lives
-                var warpTimer = 0f
-                if (finalStatus == GameStatus.Playing && enemiesAfterCapture.isEmpty() && enemiesSpawnedThisLevel > 0) {
-                    val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
-                    if (currentLaneSpike >= SPIKE_DEATH_THRESHOLD) {
-                        finalLives = (finalLives - 1).coerceAtLeast(0)
+                    // 4. Fire-rate-limited projectile spawn
+                    val fireRateSec = 0.15f  // ~6.7 shots/sec while held
+                    var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
+                    var projectilesAfterSpawn = movedProjectiles
+                    var nextId = state.nextProjectileId
+                    if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
+                        projectilesAfterSpawn = projectilesAfterSpawn + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
+                        nextId += 1
+                        cooldown = fireRateSec
                     }
-                    if (finalLives <= 0) {
-                        finalStatus = GameStatus.GameOver
-                    } else {
-                        finalStatus = GameStatus.Warping
-                        warpTimer = WARP_DURATION_SEC
-                    }
-                }
 
-                state.copy(
-                    frameCount = state.frameCount + 1,
-                    lastFrameTimeNanos = intent.frameTimeNanos,
-                    projectiles = finalProjectiles,
-                    fireCooldownSec = cooldown,
-                    nextProjectileId = nextId,
-                    enemies = enemiesAfterCapture,
-                    enemySpawnTimerSec = enemySpawnTimer,
-                    nextEnemyId = nextEnemyId,
-                    nextSpawnLane = nextSpawnLane,
-                    score = state.score + scoreGain + spikeScoreGain,
-                    lives = finalLives,
-                    status = finalStatus,
-                    spikes = spikesAfterShooting.toMap(),
-                    enemiesSpawnedThisLevel = enemiesSpawnedThisLevel,
-                    warpTimerSec = warpTimer,
-                ) to emptyList()
+                    // 5. Enemy spawn (timer-driven, cycles spawn lane deterministically)
+                    var enemySpawnTimer = state.enemySpawnTimerSec - dtSec
+                    var enemiesAfterSpawn = movedEnemies
+                    var nextEnemyId = state.nextEnemyId
+                    var nextSpawnLane = state.nextSpawnLane
+                    var enemiesSpawnedThisLevel = state.enemiesSpawnedThisLevel
+                    if (enemySpawnTimer <= 0f && laneCount > 0) {
+                        enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Flipper(
+                            id = nextEnemyId, lane = nextSpawnLane, depth = 0f, flipCooldown = FLIP_COOLDOWN_SEC,
+                        )
+                        nextEnemyId += 1
+                        nextSpawnLane = (nextSpawnLane + 1).mod(laneCount)
+                        enemySpawnTimer = SPAWN_INTERVAL_SEC
+                        enemiesSpawnedThisLevel += 1
+                    }
+
+                    // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed, +score.
+                    //    Each projectile can only destroy one enemy (track consumed projectile ids).
+                    val destroyedProjectileIds = mutableSetOf<Long>()
+                    var scoreGain = 0
+                    val survivingEnemies = enemiesAfterSpawn.filter { enemy ->
+                        val hit = projectilesAfterSpawn.firstOrNull { p ->
+                            p.id !in destroyedProjectileIds && p.lane == enemy.lane &&
+                                kotlin.math.abs(p.depth - enemy.depth) < COLLISION_TOLERANCE
+                        }
+                        if (hit != null) {
+                            destroyedProjectileIds += hit.id
+                            scoreGain += FLIPPER_SCORE
+                            false  // enemy destroyed, don't keep it
+                        } else {
+                            true
+                        }
+                    }
+                    val survivingProjectiles = projectilesAfterSpawn.filter { it.id !in destroyedProjectileIds }
+
+                    // 7. Spike-shooting: projectiles that survived enemy collision can hit spikes
+                    //    A projectile whose depth <= spikeLength on a lane with spikeLength > 0 destroys the projectile
+                    //    and damages the spike
+                    val destroyedBySpikeIds = mutableSetOf<Long>()
+                    var spikeScoreGain = 0
+                    val spikesAfterShooting = grownSpikes.toMutableMap()
+                    for (projectile in survivingProjectiles) {
+                        val spikeLength = spikesAfterShooting[projectile.lane] ?: 0f
+                        if (spikeLength > 0f && projectile.depth <= spikeLength) {
+                            spikesAfterShooting[projectile.lane] = (spikeLength - SPIKE_SEGMENT_LENGTH).coerceAtLeast(0f)
+                            spikeScoreGain += SPIKE_SHOOT_SCORE
+                            destroyedBySpikeIds += projectile.id
+                        }
+                    }
+                    val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }
+
+                    val finalScore = state.score + scoreGain + spikeScoreGain
+
+                    // 8. Capture: any surviving enemy at the rim (depth >= 1f) on the player's exact lane costs a life
+                    var lives = state.lives
+                    val enemiesAfterCapture = survivingEnemies.filter { enemy ->
+                        val captured = enemy.depth >= 1f && enemy.lane == state.playerLane
+                        if (captured) lives -= 1
+                        !captured
+                    }
+                    lives = lives.coerceAtLeast(0)  // clamp to 0
+                    val newStatus = if (lives <= 0) GameStatus.GameOver else state.status
+                    var isNewHighScore = if (lives <= 0) finalScore > state.highScoreAtStart else state.isNewHighScore
+
+                    // 9. Warp trigger: once at least one enemy has spawned this level and the field is
+                    //    empty, begin the warp. Spike-on-warp check (spec.md §12 step 3): if the
+                    //    player's current lane's spike is lethal at the exact moment warp triggers,
+                    //    apply the same one-life penalty as a lethal Drag transition (GameOver takes
+                    //    precedence over Warping if this brings lives to 0). The level still warps in
+                    //    the surviving-lives case -- our simplified single-timer model has no separate
+                    //    "retry", the life cost IS the retry cost.
+                    var finalStatus = newStatus
+                    var finalLives = lives
+                    var warpTimer = 0f
+                    if (finalStatus == GameStatus.Playing && enemiesAfterCapture.isEmpty() && enemiesSpawnedThisLevel > 0) {
+                        val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
+                        if (currentLaneSpike >= SPIKE_DEATH_THRESHOLD) {
+                            finalLives = (finalLives - 1).coerceAtLeast(0)
+                        }
+                        if (finalLives <= 0) {
+                            finalStatus = GameStatus.GameOver
+                            isNewHighScore = finalScore > state.highScoreAtStart
+                        } else {
+                            finalStatus = GameStatus.Warping
+                            warpTimer = WARP_DURATION_SEC
+                        }
+                    }
+
+                    state.copy(
+                        frameCount = state.frameCount + 1,
+                        lastFrameTimeNanos = intent.frameTimeNanos,
+                        projectiles = finalProjectiles,
+                        fireCooldownSec = cooldown,
+                        nextProjectileId = nextId,
+                        enemies = enemiesAfterCapture,
+                        enemySpawnTimerSec = enemySpawnTimer,
+                        nextEnemyId = nextEnemyId,
+                        nextSpawnLane = nextSpawnLane,
+                        score = finalScore,
+                        lives = finalLives,
+                        status = finalStatus,
+                        isNewHighScore = isNewHighScore,
+                        spikes = spikesAfterShooting.toMap(),
+                        enemiesSpawnedThisLevel = enemiesSpawnedThisLevel,
+                        warpTimerSec = warpTimer,
+                    ) to emptyList()
+                    }
                 }
             }
         }
