@@ -18,6 +18,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * The level at which `GameReducer`'s opening speed ramp reaches full nominal speed.
+ *
+ * Movement tests pin their state to this level so they assert the per-type speed constant itself
+ * rather than the ramp that scales it -- the ramp is covered by its own tests. Levels 1..8 climb
+ * deliberately slower than the constants say.
+ */
+private const val FULL_SPEED_LEVEL = 9
+
+/** What the opening ramp multiplies enemy movement by on level 1. */
+private const val OPENING_SPEED_SCALE = 0.55f
+
 class GameReducerTest {
     @Test
     fun `StartGame sets status to Playing and loads the web`() {
@@ -318,6 +330,7 @@ class GameReducerTest {
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            level = FULL_SPEED_LEVEL,
         )
 
         val frameTimeNanos = (1_000_000_000L + (dtSec * 1_000_000_000).toLong())
@@ -326,6 +339,51 @@ class GameReducerTest {
         assertEquals(1, result.enemies.size)
         val expectedDepth = 0.5f + expectedDepthChange
         assertEquals(expectedDepth, (result.enemies[0] as Enemy.Flipper).depth, 0.001f)
+    }
+
+    // === Opening speed ramp ===
+    // Levels 1..8 run the cast slower than the per-type speed constants say, so the steering is
+    // learnable before the tube moves at full speed. Movement tests above pin to FULL_SPEED_LEVEL
+    // precisely so this ramp is asserted here and nowhere else.
+
+    /** Climbs a lone Flipper for one 1/60s tick at [level] and returns how far it moved. */
+    private fun flipperClimbPerTick(level: Int): Float {
+        val dtSec = 0.016666667f
+        val initial = GameState(
+            web = LevelFactory.circleWeb(sides = 16),
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+            level = level,
+        )
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+        return (result.enemies[0] as Enemy.Flipper).depth - 0.5f
+    }
+
+    @Test
+    fun `Level 1 enemies climb at the opening speed scale, not the full per-type speed`() {
+        val dtSec = 0.016666667f
+        val nominal = 0.3f * dtSec  // FLIPPER_SPEED * dt, what levels 9+ get
+        assertEquals(nominal * OPENING_SPEED_SCALE, flipperClimbPerTick(level = 1), 0.0001f)
+    }
+
+    @Test
+    fun `The opening speed ramp rises with level and reaches full speed at FULL_SPEED_LEVEL`() {
+        val level1 = flipperClimbPerTick(level = 1)
+        val level5 = flipperClimbPerTick(level = 5)
+        val level9 = flipperClimbPerTick(level = FULL_SPEED_LEVEL)
+
+        assertTrue("level 5 should be faster than level 1", level5 > level1)
+        assertTrue("level 9 should be faster than level 5", level9 > level5)
+        assertEquals(0.3f * 0.016666667f, level9, 0.0001f)  // exactly nominal, ramp spent
+    }
+
+    @Test
+    fun `Past FULL_SPEED_LEVEL the tier scale takes over and keeps raising speed`() {
+        val fullSpeed = flipperClimbPerTick(level = FULL_SPEED_LEVEL)
+        // Level 17 is difficulty tier 1 -- the ramp is finished, so this is the +15%/tier scale
+        // alone, proving the two multipliers compose rather than the opening ramp clobbering it.
+        assertEquals(fullSpeed * 1.15f, flipperClimbPerTick(level = 17), 0.0001f)
     }
 
     @Test
@@ -1211,6 +1269,7 @@ class GameReducerTest {
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Spiker(id = 1, lane = 0, depth = 0.5f, direction = 1)),
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1229,6 +1288,7 @@ class GameReducerTest {
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Spiker(id = 1, lane = 0, depth = 0.5f, direction = -1)),
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1375,6 +1435,7 @@ class GameReducerTest {
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Fuseball(id = 1, lane = 0, depth = 0.5f, jumpCooldown = 1f)),
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1646,6 +1707,7 @@ class GameReducerTest {
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.3f, cargo = TankerCargo.FLIPPERS)),
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1663,6 +1725,7 @@ class GameReducerTest {
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.99f, cargo = TankerCargo.FLIPPERS)),
             nextEnemyId = 50L,
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + 500_000_000L  // 0.5s, clamped to 0.1s -- enough to cross 1f
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1682,6 +1745,7 @@ class GameReducerTest {
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Tanker(id = 1, lane = 2, depth = 0.99f, cargo = TankerCargo.FUSEBALLS)),
             nextEnemyId = 10L,
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + 500_000_000L
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1698,6 +1762,7 @@ class GameReducerTest {
             lastFrameTimeNanos = 1_000_000_000L,
             enemies = listOf(Enemy.Tanker(id = 1, lane = 2, depth = 0.99f, cargo = TankerCargo.PULSARS)),
             nextEnemyId = 10L,
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + 500_000_000L
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1716,6 +1781,7 @@ class GameReducerTest {
             enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.99f, cargo = TankerCargo.FLIPPERS)),
             lives = 3,
             nextEnemyId = 10L,
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + 500_000_000L
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
@@ -1735,6 +1801,7 @@ class GameReducerTest {
             enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.99f, cargo = TankerCargo.FLIPPERS)),
             lives = 3,
             nextEnemyId = 10L,
+            level = FULL_SPEED_LEVEL,
         )
         val frameTimeNanos = 1_000_000_000L + 500_000_000L
         val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))

@@ -24,12 +24,43 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlinx.coroutines.isActive
 
-/** Degrees of rotation per frame at full deflection. */
-private const val MAX_DEG_PER_FRAME = 4.5f
+/**
+ * Degrees of rotation per **second** at full deflection.
+ *
+ * This used to be a per-*frame* constant applied on every `withFrameNanos` callback, which made
+ * steering speed a function of the display's refresh rate: the same 4.5f meant 270 deg/sec on a
+ * 60Hz panel and 540 deg/sec on a 120Hz one. On a 120Hz phone that is roughly 24 lanes per second
+ * on a 16-lane web -- far too fast to place the claw, which is what "the joystick is hard to use"
+ * turned out to be. Rotation is now integrated against real frame time, exactly like the game
+ * loop's own `dt` (spec.md §11).
+ */
+private const val MAX_DEG_PER_SEC = 240f
+
+/** A frame longer than this (app resumed, GC pause) is clamped rather than applied as one big
+ * jump, same guard the game loop's `dt` uses. */
+private const val MAX_FRAME_SEC = 0.05f
 
 /** Below this the stick is treated as centered, so resting a thumb near the middle doesn't cause
  * a slow unintended drift. */
-private const val DEAD_ZONE = 0.10f
+private const val DEAD_ZONE = 0.08f
+
+/**
+ * How far from the touch anchor counts as full deflection, as a fraction of the pad's width.
+ * Smaller than 0.5 so full speed is reachable without dragging the thumb clean off the pad.
+ */
+private const val TRAVEL_FRACTION = 0.38f
+
+/** The touch anchor is clamped to the pad's middle band so a jab at the very edge starts at a
+ * partial deflection rather than one direction being unreachable for that whole gesture. */
+private const val ANCHOR_MIN_FRACTION = 0.20f
+private const val ANCHOR_MAX_FRACTION = 0.80f
+
+/**
+ * Shapes deflection into speed. A straight linear mapping gives the same sensitivity everywhere,
+ * so nudging one lane over and swinging across the tube feel identical; this keeps small pushes
+ * genuinely slow while leaving full deflection at full speed.
+ */
+private fun responseCurve(scaled: Float): Float = scaled * (0.35f + 0.65f * scaled)
 
 /**
  * Horizontal spinner substitute for the cabinet's rotary knob (spec.md §7).
@@ -38,32 +69,44 @@ private const val DEAD_ZONE = 0.10f
  * deflection rather than translating finger travel 1:1: push left, the claw keeps rotating left
  * until you let go, faster the further you push.
  *
- * Deflection tracks the finger's **absolute position** within the pad, not accumulated drag
- * distance. An accumulating version felt wrong for a real reason: the knob's position stopped
- * corresponding to where the thumb actually was, so the control drifted out from under the finger
- * and small corrections did nothing until the accumulator caught up.
+ * Deflection tracks the finger's position **relative to where the gesture started**, not its
+ * absolute position in the pad. An accumulating version felt wrong for a real reason -- the knob
+ * stopped corresponding to the thumb, so small corrections did nothing until the accumulator caught
+ * up -- but the absolute version that replaced it had its own: touching down near the pad's edge
+ * snapped to near-maximum rotation on the very first frame, before the finger had moved at all.
+ * Anchoring per gesture keeps a position control (no drift) while guaranteeing every touch starts
+ * from a standstill. The anchor is clamped to the pad's middle band so both directions stay
+ * reachable within one gesture.
  *
- * Emits one small delta per frame via `onSteer`, which the caller forwards as the existing `Drag`
- * intent -- no gameplay/reducer change.
+ * Emits one delta per frame via `onSteer`, scaled by real frame time, which the caller forwards as
+ * the existing `Drag` intent -- no gameplay/reducer change.
  */
 @Composable
 fun RotaryJoystick(
     onSteer: (deltaDegrees: Float) -> Unit,
     modifier: Modifier = Modifier,
-    diameter: Dp = 132.dp,
+    diameter: Dp = 148.dp,
 ) {
     // -1..1 fraction of travel, density-independent so feel doesn't vary by screen.
     var deflection by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
+        var lastFrameNanos = 0L
         while (isActive) {
-            withFrameNanos { }
+            val now = withFrameNanos { it }
+            val dtSec = if (lastFrameNanos == 0L) {
+                0f
+            } else {
+                ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, MAX_FRAME_SEC)
+            }
+            lastFrameNanos = now
+
             val d = deflection
-            if (abs(d) > DEAD_ZONE) {
+            if (dtSec > 0f && abs(d) > DEAD_ZONE) {
                 // Re-map past the dead zone so the very first responsive position is still slow,
                 // rather than jumping straight to a noticeable speed.
                 val scaled = (abs(d) - DEAD_ZONE) / (1f - DEAD_ZONE)
-                onSteer(sign(d) * scaled * MAX_DEG_PER_FRAME)
+                onSteer(sign(d) * responseCurve(scaled) * MAX_DEG_PER_SEC * dtSec)
             }
         }
     }
@@ -72,11 +115,14 @@ fun RotaryJoystick(
         modifier = modifier
             .size(diameter)
             .pointerInput(Unit) {
-                val travel = size.width / 2f
-                val centerX = size.width / 2f
+                val travel = size.width * TRAVEL_FRACTION
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    deflection = ((down.position.x - centerX) / travel).coerceIn(-1f, 1f)
+                    val anchorX = down.position.x.coerceIn(
+                        size.width * ANCHOR_MIN_FRACTION,
+                        size.width * ANCHOR_MAX_FRACTION,
+                    )
+                    deflection = ((down.position.x - anchorX) / travel).coerceIn(-1f, 1f)
                     down.consume()
                     while (true) {
                         val event = awaitPointerEvent()
@@ -85,7 +131,7 @@ fun RotaryJoystick(
                             change.consume()
                             break
                         }
-                        deflection = ((change.position.x - centerX) / travel).coerceIn(-1f, 1f)
+                        deflection = ((change.position.x - anchorX) / travel).coerceIn(-1f, 1f)
                         change.consume()
                     }
                     deflection = 0f  // spring back to center on release
@@ -96,7 +142,10 @@ fun RotaryJoystick(
         val outerR = size.minDimension / 2f
         val knobR = outerR * 0.34f
         val active = abs(deflection) > DEAD_ZONE
-        val magnitude = if (active) (abs(deflection) - DEAD_ZONE) / (1f - DEAD_ZONE) else 0f
+        // Runs the same curve the steering does, so the arc and halo report actual rotation speed
+        // rather than raw finger offset -- otherwise a half-pushed stick would look twice as fast
+        // as it turns.
+        val magnitude = if (active) responseCurve((abs(deflection) - DEAD_ZONE) / (1f - DEAD_ZONE)) else 0f
 
         // Track
         drawCircle(TempestColors.Line, radius = outerR, center = center, style = Stroke(width = 2f))

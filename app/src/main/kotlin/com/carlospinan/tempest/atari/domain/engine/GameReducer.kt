@@ -68,9 +68,28 @@ private const val FUSEBALL_VULNERABLE_FROM = 0.2f
 private const val FUSEBALL_VULNERABLE_TO = 0.8f
 /** Pulsars climb rather than sitting at a fixed depth. */
 private const val PULSAR_SPEED = 0.09f
-/** Enemy speeds ramp with difficulty tier instead of staying flat forever. */
+/**
+ * The opening levels run the whole cast slower than nominal. The arcade introduces enemy *types*
+ * gradually (see the intro-level constants below) but every type it has introduced already moves at
+ * full speed from level 1, which leaves no room to learn the steering before the tube is on top of
+ * you. Level 1 climbs at [OPENING_SPEED_SCALE]; the ramp reaches full speed at [FULL_SPEED_LEVEL].
+ *
+ * This scales *movement only* -- spawn intervals, fire rates and wave size are untouched, so the
+ * opening is slower without being emptier.
+ */
+private const val OPENING_SPEED_SCALE = 0.55f
+private const val FULL_SPEED_LEVEL = 9
+
+private fun openingSpeedScaleFor(level: Int): Float = when {
+    level <= 1 -> OPENING_SPEED_SCALE
+    level >= FULL_SPEED_LEVEL -> 1f
+    else -> OPENING_SPEED_SCALE +
+        (1f - OPENING_SPEED_SCALE) * (level - 1) / (FULL_SPEED_LEVEL - 1).toFloat()
+}
+
+/** Enemy speeds ease in over the opening levels, then ramp with difficulty tier from there. */
 private fun speedScaleFor(level: Int): Float =
-    1f + 0.15f * LevelFactory.difficultyTierFor(level).coerceAtMost(4)
+    openingSpeedScaleFor(level) * (1f + 0.15f * LevelFactory.difficultyTierFor(level).coerceAtMost(4))
 
 /** True while a Flipper is mid-flip or a Fuseball is riding a rail -- both are untouchable then. */
 private fun isInvulnerable(enemy: Enemy): Boolean = when (enemy) {

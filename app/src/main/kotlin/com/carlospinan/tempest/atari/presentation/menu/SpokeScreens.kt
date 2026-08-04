@@ -125,13 +125,15 @@ private fun ControlRow(name: String, color: Color, description: String) {
 fun CodexScreen(onBack: () -> Unit) {
     ScreenScaffold(title = "ENEMY CODEX", onBack = onBack) {
         // Scores mirror GameReducer.scoreFor() exactly -- spec.md §13's table.
-        CodexEntry("FLIPPER", TempestColors.Amber, 150, "Climbs toward the rim and flips lane to lane hunting you. Reaching you on your own lane costs a life.")
-        CodexEntry("SPIKER", TempestColors.CyanDim, 50, "Rides up and down its lane spinning out a spike behind it. Harmless to touch -- the spike it leaves is the danger.")
-        CodexEntry("FUSEBALL", TempestColors.Ink, 50, "Rolls along the rim in bursts. Unsafe to be near even one lane away, not just on its exact lane.")
-        CodexEntry("PULSAR", TempestColors.Violet, 200, "Sits still and electrifies its whole lane on a telegraphed cycle. It is never destroyed by discharging -- shoot it.")
+        CodexEntry("FLIPPER", TempestColors.Amber, 150, "Climbs its lane straight up, then flips along the rim toward you. Untouchable mid-flip -- shoot it before it starts one. Reaching you costs a life.")
+        CodexEntry("SPIKER", TempestColors.CyanDim, 50, "Rides up and down its lane spinning out a spike behind it. Harmless to touch -- the spike it leaves is the danger. Only one at a time.")
+        CodexEntry("FUSEBALL", TempestColors.Ink, 50, "Climbs riding the boundary between two lanes and can only be shot while it is crossing between them. Unsafe to be near even one lane away.")
+        CodexEntry("PULSAR", TempestColors.Violet, 200, "Climbs while electrifying its whole lane on a telegraphed cycle -- every Pulsar on the field flashes in unison. Discharging never destroys it; shoot it.")
         CodexEntry("TANKER", TempestColors.InkFaint, 100, "Slow and harmless itself, but splits into two of whatever it carries when destroyed or when it reaches the rim.")
         Spacer(Modifier.height(6.dp))
-        ScreenBody("Tanker cargo shifts with difficulty tier: Flippers early, then Fuseballs and Pulsars.")
+        ScreenBody("The cast arrives by level: Flipper 1, Flipper-tanker 3, Spiker 4, Fuseball 11, Pulsar 17. Tanker cargo unlocks the same way -- Fuseballs at 33, Pulsars at 41.")
+        Spacer(Modifier.height(6.dp))
+        ScreenBody("From level 3 the enemy side shoots back. Their shots travel outward and can be shot down by yours.")
     }
 }
 
