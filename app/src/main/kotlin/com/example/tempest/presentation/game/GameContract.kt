@@ -1,5 +1,6 @@
 package com.example.tempest.presentation.game
 
+import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 
@@ -22,6 +23,12 @@ data class GameState(
     val fireCooldownSec: Float = 0f,
     val lastFrameTimeNanos: Long = 0L,
     val nextProjectileId: Long = 0L,
+    val enemies: List<Enemy> = emptyList(),
+    val lives: Int = 3,
+    val score: Int = 0,
+    val enemySpawnTimerSec: Float = 1f,
+    val nextEnemyId: Long = 0L,
+    val nextSpawnLane: Int = 0,
 )
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }

@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-03 · **Repo:** git initialized, 9 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 6/17 chapters written
+**Last updated:** 2026-08-03 · **Repo:** git initialized, 10 commits, builds green
+(`./gradlew build` passing) · **Tutorial:** 7/17 chapters written
 
 ---
 
@@ -18,9 +18,10 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 | 3 | Tube renderer, static: `WebShape` (+ locked `depth` convention doc comment), `LevelFactory.circleWeb(16)`, `TubeRenderer` (Canvas projection + layered-`DrawScope` glow), wired into `GameScreen` as a background layer behind Chapter 1's debug UI | Haiku (delegated) | Reviewed diff, reverted one out-of-scope/unused change (see below), independently rebuilt + installed + screenshotted on-device |
 | 4 | Player movement: `StartGame(startLevel)`, `Drag` intent, discrete lane-snap reducer algorithm (wraparound via `Int.mod`, open-web boundary clamp with accumulator reset), drag gesture wired in `GameScreen`, magenta player marker in `TubeRenderer`, 6 reducer tests | Haiku (delegated) | Reviewed diff (clean, matched the specified algorithm exactly), independently rebuilt + installed + ran a real `adb input swipe` — 400px drag landed at lane 8, matching the math exactly (400px × 0.5°/px ÷ 22.5°/lane ≈ 8.9, floored to 8) |
 | 5 | Shooting: real `dt` computation in `Tick` (first-tick guard + clamp), `Projectile` model (depth 1f→0f, opposite of enemies), fire-rate-limited spawn/despawn, press-and-hold fire button, green projectile rendering, 6 more reducer tests (14 total) | Haiku (delegated), fixed on review | Two real fixes during review (below); after fixing, independently rebuilt + installed + drove a real held press via `adb input swipe` (same-point, with duration) — confirmed spawn (`projectiles: 2`, visible mid-lane) then despawn (`projectiles: 0`) with firing genuinely stopped after release |
+| 6 | Flipper enemy: `Enemy` sealed interface (+ `Flipper`), deterministic flip-toward-player (`stepTowardPlayer`, no RNG), 6-step ordered `Tick` handler (move projectiles → move/flip enemies → spawn projectile → spawn enemy → collisions → captures), score/lives HUD, amber enemy rendering, 10 more reducer tests (25 total) | Haiku (delegated) | Reviewed diff — clean, matched the specified algorithm exactly, plus two legitimate unrequested fixes (`StartGame` now resets enemy/score/lives state, `lives` clamped ≥0) that were correct to keep. Independently rebuilt + installed; a real capture happened live on-device (`lives: 3→0`, `status→GameOver`) unprompted during a routine wait — stronger evidence than staging it deliberately would have been |
 
 Phase 0/1 tutorial chapters were written *before* implementation and matched the shipped code
-exactly. Phases 2-5's chapters were written *after*, from the real (and reviewed/corrected) code.
+exactly. Phases 2-6's chapters were written *after*, from the real (and reviewed/corrected) code.
 
 **Bug found and fixed during Phase 2's on-device verification:** `GameScreen`'s status/frameCount
 `Text` was invisible (black-on-black) because nothing established `LocalContentColor` — Material3
@@ -54,9 +55,15 @@ dead code (nothing set or read it; `GameScreen` gets the web straight from
    finding about the project. Lint's own crash output names the correct workaround
    (`disable += "MultipleAwaitPointerEventScopes"`), now applied with an explanatory comment.
 
+**Known gap flagged for Phase 9 (not fixed now — deliberately adjacent, not this phase's job):**
+nothing gates the `Tick` handler on `status == Playing`. After a real on-device capture set
+`GameOver`, the emulator kept spawning/climbing enemies indefinitely in the background with no UI
+to show for it. Phase 9 owns the `GameOver` transition's UI/effects — pausing the simulation
+belongs with that work, not bolted onto Phase 6 after the fact.
+
 **Current wiring:** `MainActivity` → `TempestTheme { TempestNavHost() }` → Splash→Menu→Game live,
-Game screen renders the tube + player marker + live projectiles, real game loop running via
-`withFrameNanos` (frame counter was always 0 through Phase 4 — nothing was ticking it until now).
+Game screen renders the tube + player + projectiles + Flipper enemies, real game loop running via
+`withFrameNanos`. First real enemy, first real collision/scoring, first real way to lose.
 
 ---
 
@@ -64,10 +71,9 @@ Game screen renders the tube + player marker + live projectiles, real game loop 
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 6 | Flipper enemy, collisions, HUD | Haiku | First "actual game" milestone |
 | 7 | Spikes, baseline per-lane (not random-single-lane) | Haiku | Corrected rule per spec §2 |
 | 8 | Warp transition + second (open) web shape | Haiku | Open-web boundary logic untested until this phase — explicit test required |
-| 9 | Game over, high score, SkillStep picker | Haiku | |
+| 9 | Game over, high score, SkillStep picker | Haiku | Should also gate `Tick` on `status == Playing` (see known gap above) |
 | 10 | Superzapper 2-charge rule | Haiku | Corrected rule per spec §2 (not "1/level, reset every 4") |
 | 11 | Full enemy roster: Tanker (cargo variants), Spiker, Fuseball, Pulsar | Haiku, 4 sub-delegations | Largest phase — one enemy per agent call |
 | 12 | Remaining web shapes toward 16 + palette recoloring | Haiku | |
@@ -76,12 +82,11 @@ Game screen renders the tube + player marker + live projectiles, real game loop 
 | 15 | Testing pass: backfill reducer/nav coverage | Haiku | |
 | 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
 
-Tutorial chapters for phases 6–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
+Tutorial chapters for phases 7–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
 gets written for real once its phase is built and reviewed, per the workflow in `delegation_plan.md` §3.
 
 ---
 
 ## Next action
 
-Phase 6 (Flipper enemy, collisions, HUD — first "actual game" milestone), delegated to Haiku, not
-yet started.
+Phase 7 (spikes, baseline per-lane), delegated to Haiku, not yet started.

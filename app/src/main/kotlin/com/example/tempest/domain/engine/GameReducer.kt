@@ -1,17 +1,45 @@
 package com.example.tempest.domain.engine
 
+import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
 import com.example.tempest.presentation.game.GameStatus
 
+private const val FLIPPER_SPEED = 0.3f          // depth/sec -> ~3.3s center-to-rim climb
+private const val FLIP_THRESHOLD_DEPTH = 0.85f  // "near the rim" -- eligible to flip lanes
+private const val FLIP_COOLDOWN_SEC = 0.6f
+private const val SPAWN_INTERVAL_SEC = 2.0f
+private const val COLLISION_TOLERANCE = 0.08f
+private const val FLIPPER_SCORE = 150
+
 object GameReducer {
+    private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
+        if (currentLane == playerLane) return currentLane
+        val forwardDist = (playerLane - currentLane).mod(laneCount)
+        val backwardDist = (currentLane - playerLane).mod(laneCount)
+        return if (forwardDist <= backwardDist) (currentLane + 1).mod(laneCount) else (currentLane - 1).mod(laneCount)
+    }
     fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> {
         return when (intent) {
             is GameIntent.StartGame -> {
                 val web = LevelFactory.webFor(intent.startLevel)
-                state.copy(status = GameStatus.Playing, web = web, playerLane = 0, dragAccumulatorDeg = 0f) to emptyList()
+                state.copy(
+                    status = GameStatus.Playing,
+                    web = web,
+                    playerLane = 0,
+                    dragAccumulatorDeg = 0f,
+                    enemies = emptyList(),
+                    projectiles = emptyList(),
+                    score = 0,
+                    lives = 3,
+                    enemySpawnTimerSec = 1f,
+                    nextEnemyId = 0L,
+                    nextSpawnLane = 0,
+                    fireCooldownSec = 0f,
+                    nextProjectileId = 0L,
+                ) to emptyList()
             }
 
             is GameIntent.Drag -> {
@@ -51,29 +79,99 @@ object GameReducer {
                         .coerceIn(0f, 0.1f)  // clamp so e.g. resuming from background doesn't cause a spiral
                 }
 
-                // Move existing projectiles toward the center, despawn ones that arrived
+                val laneCount = state.web.vertices.size
+
+                // 1. Move existing projectiles toward the center, despawn ones that arrived
                 val projectileSpeed = 3.33f  // depth units/sec -> full rim-to-center traverse in ~0.3s
                 val movedProjectiles = state.projectiles
                     .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
                     .filter { it.depth > 0f }
 
-                // Fire-rate-limited spawning
+                // 2. Move existing enemies: climb toward rim (clamped at 1f), flip toward player's lane
+                //    once near the rim and off-cooldown
+                val movedEnemies = state.enemies.map { enemy ->
+                    when (enemy) {
+                        is Enemy.Flipper -> {
+                            val newDepth = (enemy.depth + FLIPPER_SPEED * dtSec).coerceAtMost(1f)
+                            var newLane = enemy.lane
+                            var newCooldown = enemy.flipCooldown - dtSec
+                            if (newDepth >= FLIP_THRESHOLD_DEPTH && newCooldown <= 0f &&
+                                newLane != state.playerLane && laneCount > 0) {
+                                newLane = stepTowardPlayer(newLane, state.playerLane, laneCount)
+                                newCooldown = FLIP_COOLDOWN_SEC
+                            }
+                            enemy.copy(depth = newDepth, lane = newLane, flipCooldown = newCooldown)
+                        }
+                    }
+                }
+
+                // 3. Fire-rate-limited projectile spawn
                 val fireRateSec = 0.15f  // ~6.7 shots/sec while held
                 var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
-                var projectiles = movedProjectiles
+                var projectilesAfterSpawn = movedProjectiles
                 var nextId = state.nextProjectileId
                 if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
-                    projectiles = projectiles + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
+                    projectilesAfterSpawn = projectilesAfterSpawn + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
                     nextId += 1
                     cooldown = fireRateSec
                 }
 
+                // 4. Enemy spawn (timer-driven, cycles spawn lane deterministically)
+                var enemySpawnTimer = state.enemySpawnTimerSec - dtSec
+                var enemiesAfterSpawn = movedEnemies
+                var nextEnemyId = state.nextEnemyId
+                var nextSpawnLane = state.nextSpawnLane
+                if (enemySpawnTimer <= 0f && laneCount > 0) {
+                    enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Flipper(
+                        id = nextEnemyId, lane = nextSpawnLane, depth = 0f, flipCooldown = FLIP_COOLDOWN_SEC,
+                    )
+                    nextEnemyId += 1
+                    nextSpawnLane = (nextSpawnLane + 1).mod(laneCount)
+                    enemySpawnTimer = SPAWN_INTERVAL_SEC
+                }
+
+                // 5. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed, +score.
+                //    Each projectile can only destroy one enemy (track consumed projectile ids).
+                val destroyedProjectileIds = mutableSetOf<Long>()
+                var scoreGain = 0
+                val survivingEnemies = enemiesAfterSpawn.filter { enemy ->
+                    val hit = projectilesAfterSpawn.firstOrNull { p ->
+                        p.id !in destroyedProjectileIds && p.lane == enemy.lane &&
+                            kotlin.math.abs(p.depth - enemy.depth) < COLLISION_TOLERANCE
+                    }
+                    if (hit != null) {
+                        destroyedProjectileIds += hit.id
+                        scoreGain += FLIPPER_SCORE
+                        false  // enemy destroyed, don't keep it
+                    } else {
+                        true
+                    }
+                }
+                val survivingProjectiles = projectilesAfterSpawn.filter { it.id !in destroyedProjectileIds }
+
+                // 6. Capture: any surviving enemy at the rim (depth >= 1f) on the player's exact lane costs a life
+                var lives = state.lives
+                val enemiesAfterCapture = survivingEnemies.filter { enemy ->
+                    val captured = enemy.depth >= 1f && enemy.lane == state.playerLane
+                    if (captured) lives -= 1
+                    !captured
+                }
+                lives = lives.coerceAtLeast(0)  // clamp to 0
+                val newStatus = if (lives <= 0) GameStatus.GameOver else state.status
+
                 state.copy(
                     frameCount = state.frameCount + 1,
                     lastFrameTimeNanos = intent.frameTimeNanos,
-                    projectiles = projectiles,
+                    projectiles = survivingProjectiles,
                     fireCooldownSec = cooldown,
                     nextProjectileId = nextId,
+                    enemies = enemiesAfterCapture,
+                    enemySpawnTimerSec = enemySpawnTimer,
+                    nextEnemyId = nextEnemyId,
+                    nextSpawnLane = nextSpawnLane,
+                    score = state.score + scoreGain,
+                    lives = lives,
+                    status = newStatus,
                 ) to emptyList()
             }
         }

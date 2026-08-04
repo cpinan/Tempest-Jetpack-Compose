@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.min
+import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.uikit.TempestColors
@@ -19,6 +20,7 @@ fun TubeRenderer(
     web: WebShape,
     playerLane: Int = 0,
     projectiles: List<Projectile> = emptyList(),
+    enemies: List<Enemy> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
@@ -89,6 +91,18 @@ fun TubeRenderer(
                 drawCircle(
                     color = TempestColors.Green,
                     radius = 6f,
+                    center = point,
+                )
+            }
+        }
+
+        // Draw enemies
+        for (enemy in enemies) {
+            if (enemy.lane in web.vertices.indices) {
+                val point = screenCenter + web.vertices[enemy.lane] * scale * enemy.depth
+                drawCircle(
+                    color = TempestColors.Amber,
+                    radius = 9f,
                     center = point,
                 )
             }

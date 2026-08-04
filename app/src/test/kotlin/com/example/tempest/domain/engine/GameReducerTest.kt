@@ -1,6 +1,7 @@
 package com.example.tempest.domain.engine
 
 import androidx.compose.ui.geometry.Offset
+import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.game.GameIntent
@@ -227,5 +228,212 @@ class GameReducerTest {
         // With dt = 0, projectile should not move at all
         assertEquals(1, result.projectiles.size)
         assertEquals(0.5f, result.projectiles[0].depth)  // unchanged
+    }
+
+    // === Phase 6 Enemy/Flipper Tests ===
+
+    @Test
+    fun `A Flipper spawns after enemySpawnTimerSec counts down to zero, nextSpawnLane cycles by one, timer resets to 2f`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 0.01f,  // very close to zero
+            nextEnemyId = 0L,
+            nextSpawnLane = 0,
+            enemies = emptyList(),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))  // 1/60th second
+
+        assertEquals(1, result.enemies.size)
+        val enemy = result.enemies[0]
+        assertEquals(0L, enemy.id)
+        assertEquals(0, enemy.lane)
+        assertEquals(0f, enemy.depth)
+        assertEquals(1, result.nextSpawnLane)  // cycled
+        assertEquals(1L, result.nextEnemyId)
+        assertEquals(2.0f, result.enemySpawnTimerSec, 0.001f)  // reset to SPAWN_INTERVAL_SEC
+    }
+
+    @Test
+    fun `An existing Flipper's depth increases by exactly FLIPPER_SPEED times dt on a Tick`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val flipperSpeed = 0.3f
+        val dtSec = 0.016666667f  // ~1/60th second
+        val expectedDepthChange = flipperSpeed * dtSec
+
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f)),
+        )
+
+        val frameTimeNanos = (1_000_000_000L + (dtSec * 1_000_000_000).toLong())
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(1, result.enemies.size)
+        val expectedDepth = 0.5f + expectedDepthChange
+        assertEquals(expectedDepth, (result.enemies[0] as Enemy.Flipper).depth, 0.001f)
+    }
+
+    @Test
+    fun `A Flipper's depth clamps at 1f and does not exceed it even with large dt`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 0,  // player at lane 0
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 1, depth = 0.99f, flipCooldown = 1f)),  // enemy on different lane
+        )
+
+        // Use a dt that would push over 1.0 if not clamped (but will be dt-clamped to 0.1)
+        val frameTimeNanos = (1_000_000_000L + 500_000_000L)  // 0.5 seconds, but clamped to 0.1 by reducer
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(1, result.enemies.size)
+        // With dt clamped to 0.1, depth = 0.99 + 0.3 * 0.1 = 0.99 + 0.03 = 1.02, then clamped to 1.0
+        assertEquals(1f, (result.enemies[0] as Enemy.Flipper).depth, 0.001f)  // clamped at 1f
+    }
+
+    @Test
+    fun `A Flipper below FLIP_THRESHOLD_DEPTH does NOT change lanes even if flipCooldown is expired`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.8f, flipCooldown = 0f)),  // below 0.85f, cooldown expired
+        )
+
+        val frameTimeNanos = (1_000_000_000L + 16_666_667L)  // 1/60th second
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(1, result.enemies.size)
+        assertEquals(0, (result.enemies[0] as Enemy.Flipper).lane)  // lane unchanged
+    }
+
+    @Test
+    fun `A Flipper at threshold, cooldown expired, NOT aligned with player flips exactly one lane toward player - forward shorter`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        // Flipper at lane 0, player at lane 2: forward distance is 2, backward is 14, so should step forward
+        val initial = GameState(
+            web = web,
+            playerLane = 2,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.85f, flipCooldown = 0f)),
+        )
+
+        val frameTimeNanos = (1_000_000_000L + 16_666_667L)
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(1, result.enemies.size)
+        assertEquals(1, (result.enemies[0] as Enemy.Flipper).lane)  // stepped forward (0 -> 1)
+    }
+
+    @Test
+    fun `A Flipper at threshold, cooldown expired, NOT aligned with player flips toward player - backward shorter`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        // Flipper at lane 0, player at lane 14: forward distance is 14, backward is 2, so should step backward
+        val initial = GameState(
+            web = web,
+            playerLane = 14,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.85f, flipCooldown = 0f)),
+        )
+
+        val frameTimeNanos = (1_000_000_000L + 16_666_667L)
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(1, result.enemies.size)
+        assertEquals(15, (result.enemies[0] as Enemy.Flipper).lane)  // stepped backward (0 -> 15)
+    }
+
+    @Test
+    fun `A Flipper already on player's lane does NOT flip even past threshold with cooldown expired`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 5, depth = 0.85f, flipCooldown = 0f)),
+        )
+
+        val frameTimeNanos = (1_000_000_000L + 16_666_667L)
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(1, result.enemies.size)
+        assertEquals(5, (result.enemies[0] as Enemy.Flipper).lane)  // stays on player's lane
+    }
+
+    @Test
+    fun `Collision - projectile and enemy same lane within tolerance are both removed, score increases by 150`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+            score = 100,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.enemies.size)  // enemy destroyed
+        assertEquals(0, result.projectiles.size)  // projectile destroyed
+        assertEquals(250, result.score)  // 100 + 150
+    }
+
+    @Test
+    fun `Collision - same lane but depths further than tolerance neither is removed, score unchanged`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.7f)),  // distance > 0.08
+            score = 100,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.size)  // enemy survives
+        assertEquals(1, result.projectiles.size)  // projectile survives
+        assertEquals(100, result.score)  // unchanged
+    }
+
+    @Test
+    fun `Capture enemy at rim on player lane removes enemy and decrements lives by 1`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 5, depth = 1f, flipCooldown = 1f)),
+            lives = 3,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.enemies.size)  // enemy captured and removed
+        assertEquals(2, result.lives)  // 3 - 1
+        assertEquals(GameStatus.Playing, result.status)  // still playing
+    }
+
+    @Test
+    fun `Capture that brings lives to 0 sets status to GameOver`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 5, depth = 1f, flipCooldown = 1f)),
+            lives = 1,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.lives)  // 1 - 1 = 0
+        assertEquals(GameStatus.GameOver, result.status)  // game over
     }
 }

@@ -332,8 +332,8 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:35%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">6 / 17 chapters written</div>
+      <div class="rail-meter"><span style="width:41%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">7 / 17 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -342,7 +342,7 @@
       <a class="nav-item" data-status="done" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
       <a class="nav-item" data-status="done" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
       <a class="nav-item" data-status="done" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
+      <a class="nav-item" data-status="done" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
@@ -1520,12 +1520,159 @@ if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
 
     <section class="phase" id="phase-6">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 06</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 06</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Flipper enemy, collisions, HUD</h2>
         <p class="phase-goal">The first real enemy, projectile/enemy collision, and a HUD that
           reads state without forcing full-tree recomposition.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 6.</div></div>
+
+      <div class="content-col">
+        <h3>One enemy type, not a roster with stubs</h3>
+        <p>
+          spec.md §3 describes five enemy types eventually. It's tempting to sketch all five as
+          empty <code>data class</code> stubs now "since the sealed interface is right there." Don't
+          — this chapter only implements <code>Flipper</code>, because that's the only one whose
+          behavior is actually known and testable right now. Tanker/Spiker/Fuseball/Pulsar (Chapter
+          11) get added when their behavior is being implemented, not before, the same discipline
+          this project has kept since <code>GameContract</code>'s "start minimal, grow as needed"
+          rule in Chapter 1.
+        </p>
+        <pre><code>package com.example.tempest.domain.model
+
+/**
+ * Depth convention: enemies use 0f=center..1f=rim, INCREASING as they climb toward
+ * danger — opposite of projectiles.
+ */
+sealed interface Enemy {
+    val id: Long
+    val lane: Int
+    val depth: Float
+
+    data class Flipper(
+        override val id: Long,
+        override val lane: Int,
+        override val depth: Float,
+        val flipCooldown: Float,
+    ) : Enemy
+}</code></pre>
+
+        <h3>Flippers flip <em>toward the player</em>, not randomly</h3>
+        <p>
+          It's easy to read "occasionally flips to an adjacent lane" and reach for
+          <code>Random</code>. spec.md §3 is specific about the real behavior, though: a Flipper
+          "attempts to catch the blaster" — it flips <em>toward the player's lane</em>,
+          deterministically. That's not just more faithful to the original, it's also what makes
+          the flip logic unit-testable without a seeded RNG:
+        </p>
+        <pre><code>private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
+    if (currentLane == playerLane) return currentLane
+    val forwardDist = (playerLane - currentLane).mod(laneCount)
+    val backwardDist = (currentLane - playerLane).mod(laneCount)
+    return if (forwardDist <= backwardDist) (currentLane + 1).mod(laneCount) else (currentLane - 1).mod(laneCount)
+}</code></pre>
+        <p class="dim">
+          Same shorter-way-around-the-circle idea as Chapter 4's wraparound math, just choosing a
+          direction instead of applying one. Two tests prove both branches: a Flipper at lane 0
+          with the player at lane 2 steps to lane 1 (forward is shorter, 2 vs 14); at lane 0 with
+          the player at lane 14 it steps to lane 15 (backward is shorter, 2 vs 14).
+        </p>
+
+        <h3>Six things happening in one <code>Tick</code>, in a fixed order</h3>
+        <p>
+          This is the most interaction-dense <code>Tick</code> handler yet — projectiles move,
+          enemies climb and flip, new projectiles spawn, new enemies spawn, collisions resolve, and
+          captures cost lives, all from one intent. The order matters and is fixed deliberately:
+        </p>
+        <ol>
+          <li>Move existing projectiles (unchanged from Chapter 5).</li>
+          <li>Move existing enemies: climb by <code>FLIPPER_SPEED * dt</code>, clamped at
+            <code>1f</code>; flip toward the player if near the rim and off-cooldown.</li>
+          <li>Spawn a new projectile if firing and off-cooldown (Chapter 5's logic, now reading
+            from the already-moved projectile list).</li>
+          <li>Spawn a new enemy if the spawn timer expired — spawn lane cycles deterministically
+            (<code>0, 1, 2, ...</code>, wrapping), no RNG here either.</li>
+          <li>Resolve collisions: same lane, depths within <code>0.08f</code> → both removed,
+            <code>+150</code> score. Each projectile can only destroy one enemy in a given tick
+            (a consumed-id set prevents double-kills).</li>
+          <li>Resolve captures: any surviving enemy at <code>depth &gt;= 1f</code> on the player's
+            exact lane costs a life and is removed; <code>lives</code> hitting <code>0</code> sets
+            <code>status = GameStatus.GameOver</code>.</li>
+        </ol>
+        <p>
+          Every step reads from the previous step's output list, never from <code>state</code>
+          directly once step 1 has run — that's what makes "spawn a projectile this tick, then have
+          it immediately collide with an enemy that spawned the same tick" behave sensibly instead
+          of depending on evaluation order accidents.
+        </p>
+
+        <div class="callout spec-ref">
+          <span class="icon">SPEC §13</span>
+          <span><code>FLIPPER_SCORE = 150</code> matches spec.md §13's suggested point table
+          exactly — the first score value in this project to actually get used rather than just
+          documented.</span>
+        </div>
+
+        <h3>Two fixes that weren't asked for, and were right to make anyway</h3>
+        <p>
+          The implementation added two things beyond the brief: <code>StartGame</code> now resets
+          <code>enemies</code>, <code>projectiles</code>, <code>score</code>, <code>lives</code>,
+          and every spawn-timer/id field to their initial values, and <code>lives</code> gets
+          <code>.coerceAtLeast(0)</code> after captures. Neither was in the original instructions —
+          both are correct anyway. Before this chapter, "press Start again" had nothing meaningful
+          to reset (no enemies, no score). Now it does, and without the reset, restarting mid-game
+          would carry over stale enemies and score from the previous run. The lives clamp guards a
+          real edge case: multiple enemies could theoretically capture the player in the same tick,
+          and without the clamp, <code>lives</code> could go negative.
+        </p>
+        <p class="dim">
+          Contrast this with Chapter 3 and 5's unrequested changes, which got reverted — the
+          difference isn't "did the diff go beyond the brief," it's whether what it added is
+          something real and correct or dead weight/a wrong workaround. Read every diff on its
+          merits, not by a mechanical "did it stay in its lane" checklist.
+        </p>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>Found during on-device verification, not fixed in this chapter:</strong>
+          nothing gates the <code>Tick</code> handler on <code>state.status == Playing</code>. After
+          a real on-device capture drove <code>lives</code> to <code>0</code> and set
+          <code>GameOver</code>, the emulator kept spawning and climbing enemies indefinitely in
+          the background — three amber dots were visible on a game-over screen with no game-over UI
+          to show for it. This isn't a defect against this chapter's own done-when (nothing here
+          claimed to halt the simulation), and gating <code>Tick</code> on play status is explicitly
+          adjacent to Chapter 9's job (which owns the <code>GameOver</code> transition's UI and
+          effects) — but it's a real gap, now flagged instead of silently discovered later.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>On-device, unprompted: a Flipper spawned on the player's lane, climbed, and
+          actually captured the player for real — <code>lives</code> went <code>3 → 0</code> and
+          <code>status</code> flipped to <code>GameOver</code> from genuine gameplay, not just the
+          unit tests. That's the harder scenario to stage deliberately; getting it "for free" during
+          a routine verification pass is stronger evidence than engineering the setup would have
+          been. Collision/scoring was verified via code review (exact match to spec) and its two
+          precise unit tests rather than a clean live demo — a follow-up restart tap missed the
+          Start button's real coordinates, leaving a cluttered post-game-over scene not worth
+          re-staging for marginal additional confidence.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Flippers spawn on a timer, climb steadily, and flip toward the player's lane once
+              near the rim — confirmed on-device, not just in tests.</li>
+            <li>Shooting a Flipper removes both it and the projectile, and awards exactly 150
+              points — confirmed via code review and unit tests.</li>
+            <li>A Flipper reaching the rim on the player's lane costs a life; hitting 0 lives sets
+              <code>GameOver</code> — confirmed live on-device.</li>
+            <li>All 25 reducer tests pass (15 prior + 10 new this chapter).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-7">
