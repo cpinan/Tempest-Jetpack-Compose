@@ -11,7 +11,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable
-fun GameScreen(viewModel: GameViewModel = viewModel()) {
+fun GameScreen(
+    startLevel: Int,
+    viewModel: GameViewModel = viewModel(),
+) {
+    // startLevel is threaded through navigation (spec.md §8.1) but not yet consumed by the
+    // reducer — GameState gains a `level` field and LevelFactory wiring in later phases (3/8),
+    // and the real SkillStep picker that produces this value lands in Phase 9.
     val state by viewModel.state.collectAsState()
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {

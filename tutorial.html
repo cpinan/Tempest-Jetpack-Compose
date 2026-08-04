@@ -332,13 +332,13 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:12%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">2 / 17 chapters written</div>
+      <div class="rail-meter"><span style="width:18%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">3 / 17 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
       <a class="nav-item" data-status="done" href="#phase-1"><span class="dot"></span><span><span class="num">01</span>MVI skeleton</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-2"><span class="dot"></span><span><span class="num">02</span>Navigation shell + UI kit</span></a>
+      <a class="nav-item" data-status="done" href="#phase-2"><span class="dot"></span><span><span class="num">02</span>Navigation shell + UI kit</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
@@ -742,19 +742,251 @@ class GameReducerTest {
       </div>
     </section>
 
-    <!-- ================= PHASE 2..16 placeholders ================= -->
+    <!-- ================= PHASE 2 ================= -->
     <section class="phase" id="phase-2">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 02</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 02</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Navigation shell + Atari UI kit</h2>
         <p class="phase-goal">Splash → Menu → Game routing with a single NavController owner, plus
           the vector-styled button/panel components every later screen reuses.</p>
       </div>
+
       <div class="content-col">
-        <div class="placeholder-card">
-          <span class="icon">Not written yet</span>
-          Build this phase in the project (see <code>development_plan.md</code> Phase 2), then
-          ask for this chapter and it'll be written from the real code.
+        <h3>Three routes, not one per game state</h3>
+        <p>
+          It's tempting to make every screen-shaped thing a navigation destination: Menu, Game,
+          Paused, Game Over, initials entry. Resist that. Paused/Warping/GameOver are all states
+          of a single play session — modeling them as separate routes would mean passing the
+          entire <code>GameState</code> (score, lives, level...) through navigation arguments just
+          to render a "Game Over" screen, which is the exact "complex objects through navigation"
+          anti-pattern navigation guidance warns against. So the real graph is just three routes:
+        </p>
+
+        <pre><code>package com.example.tempest.presentation.nav
+
+import kotlinx.serialization.Serializable
+
+sealed interface Route {
+    @Serializable
+    data object Splash : Route
+
+    @Serializable
+    data object Menu : Route
+
+    /** startLevel is the only argument passed through navigation — an identifier, not an object. */
+    @Serializable
+    data class Game(val startLevel: Int) : Route
+}</code></pre>
+
+        <p>
+          Paused/Warping/GameOver stay as <code>GameState.status</code> values, rendered as
+          overlays <em>inside</em> the Game screen once later chapters need them. Zero navigation
+          involved for any of them.
+        </p>
+
+        <h3>One NavController owner, screens that only emit events</h3>
+        <p>
+          Every screen composable takes plain callbacks — <code>onStartGame(startLevel)</code>,
+          <code>onSplashDone()</code> — never a <code>NavController</code> reference. Only
+          <code>TempestNavHost</code> is allowed to call <code>navigate()</code>. This isn't a
+          style preference: if a leaf composable can call <code>navigate()</code> directly, nothing
+          stops it from doing so mid-recomposition, which is how you get navigation loops that are
+          miserable to debug. One owner, one place to reason about the back stack.
+        </p>
+
+        <pre><code>package com.example.tempest.presentation.nav
+
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.runtime.Composable
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.tempest.presentation.game.GameScreen
+import com.example.tempest.presentation.menu.MenuScreen
+import com.example.tempest.presentation.splash.SplashScreen
+
+private const val TRANSITION_MS = 220
+
+private fun zoomIntoTube(): EnterTransition =
+    scaleIn(initialScale = 0.85f, animationSpec = tween(TRANSITION_MS)) +
+        fadeIn(animationSpec = tween(TRANSITION_MS))
+
+private fun zoomOutOfTube(): ExitTransition =
+    scaleOut(targetScale = 1.1f, animationSpec = tween(TRANSITION_MS)) +
+        fadeOut(animationSpec = tween(TRANSITION_MS))
+
+private fun fadeThroughBlackIn(): EnterTransition = fadeIn(animationSpec = tween(TRANSITION_MS))
+private fun fadeThroughBlackOut(): ExitTransition = fadeOut(animationSpec = tween(TRANSITION_MS))
+
+@Composable
+fun TempestNavHost(navController: NavHostController = rememberNavController()) {
+    NavHost(navController = navController, startDestination = Route.Splash) {
+        composable&lt;Route.Splash&gt; {
+            SplashScreen(
+                onSplashDone = {
+                    navController.navigate(Route.Menu) {
+                        popUpTo(Route.Splash) { inclusive = true }
+                    }
+                },
+            )
+        }
+
+        composable&lt;Route.Menu&gt;(
+            enterTransition = { fadeThroughBlackIn() },
+            popEnterTransition = { fadeThroughBlackIn() },
+        ) {
+            MenuScreen(
+                onStartGame = { startLevel -&gt;
+                    navController.navigate(Route.Game(startLevel)) {
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable&lt;Route.Game&gt;(
+            enterTransition = { zoomIntoTube() },
+            exitTransition = { zoomOutOfTube() },
+            popExitTransition = { fadeThroughBlackOut() },
+        ) { backStackEntry -&gt;
+            val route: Route.Game = backStackEntry.toRoute()
+            GameScreen(startLevel = route.startLevel)
+        }
+    }
+}</code></pre>
+
+        <p>
+          Only Menu→Game and Game→Menu get custom transitions (spec.md §8.5) — a fast radial
+          scale-in ("zoom into the tube") forward, a cross-fade back. Since both screens share the
+          same near-black background, a plain cross-fade between them already reads as "fade
+          through black" — no extra compositing needed, the palette does the work.
+        </p>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>Don't trust a single screenshot of a transition.</strong> Grabbing a
+          screenshot ~600ms after a nav event on a software-rendered emulator caught Menu and Game
+          both mid-fade, looking like a permanent overlap bug. It wasn't — waiting past the
+          transition window showed a clean settle every time. If something looks broken right
+          after a navigation call, let the animation finish before you diagnose it as a bug.</span>
+        </div>
+
+        <h3>Stack shaping, and why <code>popUpTo(Menu){inclusive=true}</code> matters later</h3>
+        <table>
+          <tr><th>Transition</th><th>Options</th></tr>
+          <tr><td>Splash → Menu</td><td>popUpTo(Splash){inclusive=true}</td></tr>
+          <tr><td>Menu → Game</td><td>launchSingleTop=true</td></tr>
+          <tr><td>Game → Menu (Chapter 9)</td><td>popUpTo(Menu){inclusive=true}, launchSingleTop=true</td></tr>
+        </table>
+        <p class="dim">
+          This chapter only needs the first two rows — plain system back from Game already returns
+          to Menu for free (default NavController pop behavior), and back from Menu already exits
+          the app since Menu is the stack root once Splash is popped. The explicit
+          <code>popUpTo(Menu)</code> row is Chapter 9's job, for the moment a dying run's Game Over
+          overlay explicitly requests returning to Menu — it has to clear Game off the stack so a
+          second back-press from Menu doesn't resurrect the dead run instead of exiting.
+        </p>
+
+        <h3>The vector UI kit</h3>
+        <p>
+          Four small pieces in <code>presentation/uikit/</code>, all reused for the rest of the
+          project. <code>TempestTheme</code> holds the palette as named constants (mirrors
+          <code>tutorial.html</code>'s own CSS tokens, so the course and the app read as one
+          system) and wraps content in a <code>MaterialTheme</code> + root <code>Surface</code>:
+        </p>
+
+        <pre><code>object TempestColors {
+    val Background = Color(0xFF07080B)
+    val Panel = Color(0xFF0D1117)
+    val Cyan = Color(0xFF4DD9EA)
+    val Magenta = Color(0xFFFF4FC0)
+    // ...InkDim, Line, Amber, Green — see TempestTheme.kt
+}
+
+@Composable
+fun TempestTheme(content: @Composable () -&gt; Unit) {
+    MaterialTheme(colorScheme = TempestDarkColorScheme) {
+        Surface(modifier = Modifier.fillMaxSize(), color = TempestColors.Background) {
+            content()
+        }
+    }
+}</code></pre>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>The root <code>Surface</code> isn't decoration — without it, plain
+          <code>Text</code> is invisible.</strong> Material3's default content color outside any
+          <code>Surface</code> is black; on this app's near-black background that's black-on-black.
+          Chapter 1's <code>GameScreen</code> status text silently rendered invisible from the
+          moment it was written — it only surfaced once this chapter's device screenshots caught
+          it. <code>Button</code> looked fine throughout, because Material buttons always supply
+          their own content color regardless of ambient <code>Surface</code>, which is exactly
+          what made this easy to miss from a build/test pass alone. Screenshot the real screen,
+          don't just trust that a green build means the pixels are right.</span>
+        </div>
+
+        <p>
+          <code>VectorButton</code> is an outlined glow rectangle — deliberately not a Material
+          filled button. The glow itself is layered strokes of increasing width and decreasing
+          alpha (spec.md §8.3's documented fallback), not a framework <code>BlurMaskFilter</code>
+          bridge — <code>Paint().asFrameworkPaint()</code> didn't resolve against this project's
+          Compose BOM, and the pure-<code>DrawScope</code> version turned out simpler anyway:
+        </p>
+
+        <pre><code>Modifier.drawBehind {
+    val corner = CornerRadius(2.dp.toPx())
+    listOf(8.dp.toPx() to 0.08f, 5.dp.toPx() to 0.16f, 2.5.dp.toPx() to 0.35f)
+        .forEach { (width, alpha) -&gt;
+            drawRoundRect(
+                color = TempestColors.Cyan.copy(alpha = alpha),
+                cornerRadius = corner,
+                style = Stroke(width = width),
+            )
+        }
+}</code></pre>
+
+        <p class="dim">
+          <code>VectorPanel</code> (outlined container, for Chapter 9's Game Over overlay) and
+          <code>BlinkingText</code> (alpha-pulse for "PRESS START"-style cues) exist now but aren't
+          used yet — Menu only needs <code>VectorButton</code> this chapter.
+        </p>
+
+        <h3>SkillStep is a stub for now</h3>
+        <p>
+          <code>MenuScreen</code>'s Start button always launches <code>Route.Game(startLevel = 1)</code>
+          — enough to prove Menu→Game navigation end to end. The real SkillStep picker (reusing the
+          in-game drag-rotation gesture on the starting-level dial, spec.md §8.6) and high-score
+          persistence both land in Chapter 9. <code>GameScreen</code> now accepts
+          <code>startLevel</code> as a parameter but doesn't consume it yet — no
+          <code>GameState.level</code> field exists until the <code>LevelFactory</code> work in
+          Chapters 3/8.
+        </p>
+
+        <div class="callout spec-ref">
+          <span class="icon">SPEC §8</span>
+          <span>Full route model, ownership rules, and the Atari-style screen UI proposal are in
+          <code>spec.md</code> §8 — this chapter implements it as written, no deviations.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Splash shows the vector logo + "TEMPEST" wordmark, auto-advances to Menu after ~1.2s.</li>
+            <li>Menu's <code>VectorButton("START")</code> navigates to Game with <code>startLevel</code> passed through — confirmed on-device via <code>GameScreen</code>'s status text now actually being visible.</li>
+            <li>System back from Game returns to Menu; system back from Menu backgrounds/exits the app (confirmed via <code>dumpsys activity activities</code> showing the task go <code>visible=false</code>, not a blank screen).</li>
+            <li><code>grep -rl "NavController" presentation/</code> outside <code>presentation/nav/</code> returns nothing.</li>
+          </ul>
         </div>
       </div>
     </section>

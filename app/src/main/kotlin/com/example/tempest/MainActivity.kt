@@ -4,15 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.example.tempest.presentation.game.GameScreen
+import com.example.tempest.presentation.nav.TempestNavHost
+import com.example.tempest.presentation.uikit.TempestTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            // Temporary: Phase 2 replaces this with TempestNavHost (Splash -> Menu -> Game)
-            GameScreen()
+            TempestTheme {
+                TempestNavHost()
+            }
         }
     }
 }
