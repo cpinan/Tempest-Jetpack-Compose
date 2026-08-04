@@ -1059,4 +1059,166 @@ class GameReducerTest {
 
         assertEquals(2, result.zapperCharges)
     }
+
+    // === Phase 11 Spiker Tests ===
+
+    @Test
+    fun `A climbing Spiker's depth increases by exactly SPIKER_SPEED times dt`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val spikerSpeed = 0.25f
+        val dtSec = 0.016666667f
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 0, depth = 0.5f, direction = 1)),
+        )
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val spiker = result.enemies[0] as Enemy.Spiker
+        assertEquals(0.5f + spikerSpeed * dtSec, spiker.depth, 0.001f)
+        assertEquals(1, spiker.direction)
+    }
+
+    @Test
+    fun `A retreating Spiker's depth decreases by exactly SPIKER_SPEED times dt`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val spikerSpeed = 0.25f
+        val dtSec = 0.016666667f
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 0, depth = 0.5f, direction = -1)),
+        )
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val spiker = result.enemies[0] as Enemy.Spiker
+        assertEquals(0.5f - spikerSpeed * dtSec, spiker.depth, 0.001f)
+        assertEquals(-1, spiker.direction)
+    }
+
+    @Test
+    fun `A Spiker reaching the rim clamps depth at 1f and flips direction to retreat`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 0, depth = 0.99f, direction = 1)),
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L  // 0.5s, clamped to 0.1s by the reducer
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val spiker = result.enemies[0] as Enemy.Spiker
+        assertEquals(1f, spiker.depth, 0.001f)
+        assertEquals(-1, spiker.direction)
+    }
+
+    @Test
+    fun `A Spiker reaching the center clamps depth at 0f and flips direction to climb`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 0, depth = 0.01f, direction = -1)),
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val spiker = result.enemies[0] as Enemy.Spiker
+        assertEquals(0f, spiker.depth, 0.001f)
+        assertEquals(1, spiker.direction)
+    }
+
+    @Test
+    fun `A climbing Spiker extends its lane's spike to at least its own post-move depth`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 3, depth = 0.5f, direction = 1)),
+            spikes = mapOf(3 to 0.1f),  // passive spike far behind the Spiker's position
+        )
+        val frameTimeNanos = 1_000_000_000L + 16_666_667L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val spiker = result.enemies[0] as Enemy.Spiker
+        assertTrue((result.spikes[3] ?: 0f) >= spiker.depth - 0.0001f)
+    }
+
+    @Test
+    fun `A Spiker does NOT shrink a lane's spike that is already longer than its own depth`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 3, depth = 0.2f, direction = 1)),
+            spikes = mapOf(3 to 0.8f),  // already-longer spike from earlier growth
+        )
+        val frameTimeNanos = 1_000_000_000L + 16_666_667L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertTrue((result.spikes[3] ?: 0f) >= 0.8f)
+    }
+
+    @Test
+    fun `A Spiker at the rim on the player's lane does NOT capture -- only Flipper captures`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 5, depth = 1f, direction = -1)),
+            lives = 3,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(3, result.lives)
+        assertEquals(1, result.enemies.size)
+        assertEquals(GameStatus.Playing, result.status)
+    }
+
+    @Test
+    fun `Destroying a Spiker via collision awards 50 points, not the Flipper's 150`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 3, depth = 0.5f, direction = 1)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+            score = 100,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.enemies.size)
+        assertEquals(0, result.projectiles.size)
+        assertEquals(150, result.score)  // 100 + 50
+    }
+
+    @Test
+    fun `A Spiker spawns after spikerSpawnTimerSec counts down to zero, on its own independent timer from Flipper's`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,       // Flipper's timer far from firing
+            spikerSpawnTimerSec = 0.01f,   // Spiker's timer about to fire
+            nextEnemyId = 20L,
+            nextSpikerSpawnLane = 3,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 0,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.size)
+        val spiker = result.enemies[0] as Enemy.Spiker
+        assertEquals(20L, spiker.id)
+        assertEquals(3, spiker.lane)
+        assertEquals(0f, spiker.depth)
+        assertEquals(1, spiker.direction)
+        assertEquals(4, result.nextSpikerSpawnLane)
+        assertEquals(21L, result.nextEnemyId)
+        assertEquals(3.5f, result.spikerSpawnTimerSec, 0.001f)  // reset to SPIKER_SPAWN_INTERVAL_SEC
+        assertEquals(1, result.enemiesSpawnedThisLevel)
+    }
 }

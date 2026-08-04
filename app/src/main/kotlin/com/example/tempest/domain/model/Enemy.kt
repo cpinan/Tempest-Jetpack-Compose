@@ -2,7 +2,7 @@ package com.example.tempest.domain.model
 
 /**
  * Depth convention (see WebShape.kt / Projectile.kt): enemies use 0f=center..1f=rim,
- * INCREASING as they climb toward danger — opposite of projectiles.
+ * INCREASING as they climb toward danger -- opposite of projectiles.
  */
 sealed interface Enemy {
     val id: Long
@@ -14,5 +14,16 @@ sealed interface Enemy {
         override val lane: Int,
         override val depth: Float,
         val flipCooldown: Float,
+    ) : Enemy
+
+    /** Moves up and down its lane (direction: +1 climbing, -1 retreating), extending
+     * spikes[lane] to at least its own depth while it travels (spec.md §3) -- distinct from
+     * Chapter 7's passive per-lane baseline growth, which keeps running underneath it. Does NOT
+     * capture the player on rim contact -- only Flipper does that. */
+    data class Spiker(
+        override val id: Long,
+        override val lane: Int,
+        override val depth: Float,
+        val direction: Int,
     ) : Enemy
 }

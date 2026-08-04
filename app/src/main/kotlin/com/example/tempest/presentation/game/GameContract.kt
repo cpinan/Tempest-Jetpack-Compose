@@ -37,6 +37,8 @@ data class GameState(
     val enemySpawnTimerSec: Float = 1f,
     val nextEnemyId: Long = 0L,
     val nextSpawnLane: Int = 0,
+    val spikerSpawnTimerSec: Float = 2f,
+    val nextSpikerSpawnLane: Int = 0,
     val spikes: Map<Int, Float> = emptyMap(),
     val enemiesSpawnedThisLevel: Int = 0,
     val warpTimerSec: Float = 0f,

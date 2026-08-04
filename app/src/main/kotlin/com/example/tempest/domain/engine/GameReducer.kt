@@ -18,6 +18,9 @@ private const val SPIKE_DEATH_THRESHOLD = 0.95f
 private const val SPIKE_GROWTH_RATE = 0.05f      // depth/sec -> ~20s to fully grow
 private const val SPIKE_SEGMENT_LENGTH = 0.15f   // shrink per shot
 private const val SPIKE_SHOOT_SCORE = 10
+private const val SPIKER_SPEED = 0.25f           // depth/sec climb/retreat rate
+private const val SPIKER_SPAWN_INTERVAL_SEC = 3.5f
+private const val SPIKER_SCORE = 50
 
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
@@ -26,6 +29,14 @@ object GameReducer {
         val backwardDist = (currentLane - playerLane).mod(laneCount)
         return if (forwardDist <= backwardDist) (currentLane + 1).mod(laneCount) else (currentLane - 1).mod(laneCount)
     }
+
+    /** Score awarded for destroying an enemy (spec.md §13). Extend this with a new branch whenever
+     * a new Enemy subtype is added -- the compiler will force it via exhaustiveness. */
+    private fun scoreFor(enemy: Enemy): Int = when (enemy) {
+        is Enemy.Flipper -> FLIPPER_SCORE
+        is Enemy.Spiker -> SPIKER_SCORE
+    }
+
     fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> {
         return when (intent) {
             is GameIntent.StartGame -> {
@@ -43,6 +54,8 @@ object GameReducer {
                     enemySpawnTimerSec = 1f,
                     nextEnemyId = 0L,
                     nextSpawnLane = 0,
+                    spikerSpawnTimerSec = 2f,
+                    nextSpikerSpawnLane = 0,
                     fireCooldownSec = 0f,
                     nextProjectileId = 0L,
                     spikes = (0 until web.vertices.size).associateWith { 0f },
@@ -178,6 +191,8 @@ object GameReducer {
                                 projectiles = emptyList(),
                                 enemySpawnTimerSec = 1f,
                                 nextSpawnLane = 0,
+                                spikerSpawnTimerSec = 2f,
+                                nextSpikerSpawnLane = 0,
                                 fireCooldownSec = 0f,
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
@@ -199,8 +214,9 @@ object GameReducer {
                         .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
                         .filter { it.depth > 0f }
 
-                    // 2. Move existing enemies: climb toward rim (clamped at 1f), flip toward player's lane
-                    //    once near the rim and off-cooldown
+                    // 2. Move existing enemies: Flipper climbs toward rim (clamped at 1f), flips toward
+                    //    player's lane once near the rim and off-cooldown; Spiker oscillates up/down its
+                    //    lane, flipping direction at each end (spec.md §3).
                     val movedEnemies = state.enemies.map { enemy ->
                         when (enemy) {
                             is Enemy.Flipper -> {
@@ -214,12 +230,28 @@ object GameReducer {
                                 }
                                 enemy.copy(depth = newDepth, lane = newLane, flipCooldown = newCooldown)
                             }
+                            is Enemy.Spiker -> {
+                                var newDepth = enemy.depth + SPIKER_SPEED * enemy.direction * dtSec
+                                var newDirection = enemy.direction
+                                if (newDepth >= 1f) { newDepth = 1f; newDirection = -1 }
+                                if (newDepth <= 0f) { newDepth = 0f; newDirection = 1 }
+                                enemy.copy(depth = newDepth, direction = newDirection)
+                            }
                         }
                     }
 
-                    // 3. Spike growth: every lane's spike grows independently
-                    val grownSpikes = state.spikes.mapValues { (_, length) ->
+                    // 3. Spike growth: every lane's spike grows independently (passive baseline, spec.md
+                    //    §2), then any Spiker on a lane extends that lane's spike to at least its own
+                    //    depth (spec.md §3) -- max(), never shrinks, so retreating doesn't undo the trail.
+                    val passivelyGrownSpikes = state.spikes.mapValues { (_, length) ->
                         (length + SPIKE_GROWTH_RATE * dtSec).coerceAtMost(1f)
+                    }
+                    val grownSpikes = passivelyGrownSpikes.toMutableMap()
+                    for (enemy in movedEnemies) {
+                        if (enemy is Enemy.Spiker) {
+                            val current = grownSpikes[enemy.lane] ?: 0f
+                            grownSpikes[enemy.lane] = maxOf(current, enemy.depth).coerceAtMost(1f)
+                        }
                     }
 
                     // 4. Fire-rate-limited projectile spawn
@@ -249,8 +281,23 @@ object GameReducer {
                         enemiesSpawnedThisLevel += 1
                     }
 
-                    // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed, +score.
-                    //    Each projectile can only destroy one enemy (track consumed projectile ids).
+                    // 5b. Spiker spawn -- independent timer from Flipper's (spec.md §11 sub-phase notes;
+                    //     a later sub-phase consolidates all per-type timers into one weighted spawner).
+                    var spikerSpawnTimer = state.spikerSpawnTimerSec - dtSec
+                    var nextSpikerSpawnLane = state.nextSpikerSpawnLane
+                    if (spikerSpawnTimer <= 0f && laneCount > 0) {
+                        enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Spiker(
+                            id = nextEnemyId, lane = nextSpikerSpawnLane, depth = 0f, direction = 1,
+                        )
+                        nextEnemyId += 1
+                        nextSpikerSpawnLane = (nextSpikerSpawnLane + 1).mod(laneCount)
+                        spikerSpawnTimer = SPIKER_SPAWN_INTERVAL_SEC
+                        enemiesSpawnedThisLevel += 1
+                    }
+
+                    // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed,
+                    //    +score (type-dependent, see scoreFor()). Each projectile can only destroy one enemy
+                    //    (track consumed projectile ids).
                     val destroyedProjectileIds = mutableSetOf<Long>()
                     var scoreGain = 0
                     val survivingEnemies = enemiesAfterSpawn.filter { enemy ->
@@ -260,7 +307,7 @@ object GameReducer {
                         }
                         if (hit != null) {
                             destroyedProjectileIds += hit.id
-                            scoreGain += FLIPPER_SCORE
+                            scoreGain += scoreFor(enemy)
                             false  // enemy destroyed, don't keep it
                         } else {
                             true
@@ -286,10 +333,12 @@ object GameReducer {
 
                     val finalScore = state.score + scoreGain + spikeScoreGain
 
-                    // 8. Capture: any surviving enemy at the rim (depth >= 1f) on the player's exact lane costs a life
+                    // 8. Capture: only a surviving Flipper at the rim (depth >= 1f) on the player's exact
+                    //    lane costs a life (spec.md §3 -- Spiker doesn't attack directly, it just bounces
+                    //    off the rim and retreats).
                     var lives = state.lives
                     val enemiesAfterCapture = survivingEnemies.filter { enemy ->
-                        val captured = enemy.depth >= 1f && enemy.lane == state.playerLane
+                        val captured = enemy is Enemy.Flipper && enemy.depth >= 1f && enemy.lane == state.playerLane
                         if (captured) lives -= 1
                         !captured
                     }
@@ -331,6 +380,8 @@ object GameReducer {
                         enemySpawnTimerSec = enemySpawnTimer,
                         nextEnemyId = nextEnemyId,
                         nextSpawnLane = nextSpawnLane,
+                        spikerSpawnTimerSec = spikerSpawnTimer,
+                        nextSpikerSpawnLane = nextSpikerSpawnLane,
                         score = finalScore,
                         lives = finalLives,
                         status = finalStatus,

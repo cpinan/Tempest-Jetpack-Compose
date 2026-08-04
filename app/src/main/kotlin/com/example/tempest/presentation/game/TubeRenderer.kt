@@ -128,12 +128,16 @@ fun TubeRenderer(
             }
         }
 
-        // Draw enemies
+        // Draw enemies -- color keyed by type so Spiker is visually distinct from Flipper
         for (enemy in enemies) {
             if (enemy.lane in web.vertices.indices) {
                 val point = screenCenter + web.vertices[enemy.lane] * scale * enemy.depth
+                val color = when (enemy) {
+                    is Enemy.Flipper -> TempestColors.Amber
+                    is Enemy.Spiker -> TempestColors.CyanDim
+                }
                 drawCircle(
-                    color = TempestColors.Amber,
+                    color = color,
                     radius = 9f,
                     center = point,
                 )
