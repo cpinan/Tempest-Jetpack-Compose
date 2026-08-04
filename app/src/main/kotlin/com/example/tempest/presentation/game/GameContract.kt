@@ -1,12 +1,16 @@
 package com.example.tempest.presentation.game
 
 import com.example.tempest.domain.model.Enemy
+import com.example.tempest.domain.model.EnemyBullet
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 
 /** Duration in seconds of the warp transition between levels (spec.md §8.6/§12). Public so both
  * GameReducer (countdown) and GameScreen/TubeRenderer (zoom-progress rendering) share one value. */
-const val WARP_DURATION_SEC = 1.2f
+const val WARP_DURATION_SEC = 2.2f
+
+/** Seconds between enemy shots, shared across every enemy on the field. */
+const val ENEMY_FIRE_INTERVAL_SEC = 1.6f
 
 sealed interface GameIntent {
     data class StartGame(val startLevel: Int, val highScoreAtStart: Int = 0) : GameIntent
@@ -62,6 +66,16 @@ data class GameState(
      * Kept alongside waveEnemiesRemaining rather than recomputed, so the readout stays correct even
      * though Tanker splits can add enemies the original budget never counted. */
     val waveTotalThisLevel: Int = 0,
+    /** Shots currently in flight from enemies toward the player. Separate from `projectiles`
+     * because they travel the opposite direction and are owned by the other side. */
+    val enemyBullets: List<EnemyBullet> = emptyList(),
+    val nextEnemyBulletId: Long = 0L,
+    /** One shared countdown for the whole enemy side, not a per-enemy cooldown -- the arcade gates
+     * enemy fire globally so the screen never fills with shots regardless of enemy count. */
+    val enemyFireTimerSec: Float = ENEMY_FIRE_INTERVAL_SEC,
+    /** How far down the tube the player has dived during a warp: 1f at the rim, 0f at the far end.
+     * Only meaningful while `status == Warping`. */
+    val warpPlayerDepth: Float = 1f,
     val warpTimerSec: Float = 0f,
     val highScoreAtStart: Int = 0,
     val isNewHighScore: Boolean = false,

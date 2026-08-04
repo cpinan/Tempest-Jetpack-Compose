@@ -9,6 +9,7 @@ import androidx.navigation.NavDestination
 import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.testing.TestNavHostController
 import androidx.navigation.toRoute
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.tempest.presentation.uikit.TempestTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -38,6 +39,13 @@ class TempestNavHostTest {
 
     @Before
     fun setUp() {
+        // Wipe DataStore first: these tests assert on the *default* SkillStep level, and DataStore
+        // survives between runs, so a previous run that saved level 2 would otherwise fail this
+        // suite with a stale expectation. A test that depends on device state it never set is not
+        // isolated, however green it happens to look.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.filesDir.resolve("datastore").deleteRecursively()
+
         // The Game destination runs an endless withFrameNanos loop, so Compose is never idle once
         // it is on screen and any auto-advancing wait times out. The test owns the clock instead.
         composeTestRule.mainClock.autoAdvance = false

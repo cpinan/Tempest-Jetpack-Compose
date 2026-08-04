@@ -2,6 +2,7 @@ package com.example.tempest.domain.engine
 
 import androidx.compose.ui.geometry.Offset
 import com.example.tempest.domain.model.Enemy
+import com.example.tempest.domain.model.EnemyBullet
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.domain.model.TankerCargo
@@ -798,51 +799,7 @@ class GameReducerTest {
         assertEquals(11, result.waveEnemiesRemaining)
     }
 
-    @Test
-    fun `Warp trigger with a lethal spike on the player's current lane costs one life but still warps`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            playerLane = 4,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = emptyList(),
-            enemiesSpawnedThisLevel = 1,
-            enemySpawnTimerSec = 5f,
-            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(4, 0.95f) },
-            lives = 3,
-        )
-
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertEquals(2, result.lives)             // one life lost
-        assertEquals(GameStatus.Warping, result.status)  // still warps
-        assertEquals(WARP_DURATION_SEC, result.warpTimerSec, 0.001f)
-    }
-
-    @Test
-    fun `Warp trigger with a lethal spike that brings lives to 0 sets GameOver instead of Warping`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            playerLane = 4,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = emptyList(),
-            enemiesSpawnedThisLevel = 1,
-            enemySpawnTimerSec = 5f,
-            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(4, 0.95f) },
-            lives = 1,
-        )
-
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertEquals(0, result.lives)
-        assertEquals(GameStatus.GameOver, result.status)
-        assertEquals(0f, result.warpTimerSec)   // no warp timer set, warp did not happen
-    }
-
-    // === Phase 9a Game Over / High Score Tests ===
-
-    @Test
+            @Test
     fun `StartGame sets highScoreAtStart from the intent and resets isNewHighScore to false`() {
         val initial = GameState(isNewHighScore = true, highScoreAtStart = 999)
 
@@ -957,30 +914,7 @@ class GameReducerTest {
         assertEquals(true, result.isNewHighScore)
     }
 
-    @Test
-    fun `Spike-on-warp-trigger death with score above highScoreAtStart sets isNewHighScore true`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            playerLane = 4,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = emptyList(),
-            enemiesSpawnedThisLevel = 1,
-            enemySpawnTimerSec = 5f,
-            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(4, 0.95f) },
-            lives = 1,
-            score = 500,
-            highScoreAtStart = 100,
-        )
-
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertEquals(0, result.lives)
-        assertEquals(GameStatus.GameOver, result.status)
-        assertEquals(true, result.isNewHighScore)
-    }
-
-    @Test
+        @Test
     fun `SubmitInitials while GameOver with a new high score emits SaveHighScore and clears isNewHighScore`() {
         val initial = GameState(
             status = GameStatus.GameOver,
@@ -1184,31 +1118,7 @@ class GameReducerTest {
         assertEquals(500 + 1000 * 3, result.score)
     }
 
-    @Test
-    fun `The warp-clear bonus still applies even when a lethal spike then ends the game on the same tick`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            status = GameStatus.Playing,
-            level = 2,
-            score = 0,
-            lives = 1,
-            playerLane = 0,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = emptyList(),
-            enemiesSpawnedThisLevel = 1,
-            waveEnemiesRemaining = 0,
-            enemySpawnTimerSec = 5f,
-            spikes = mapOf(0 to 1f),  // lethal on the player's own lane
-        )
-
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertEquals(GameStatus.GameOver, result.status)
-        assertEquals(1000 * 2, result.score)  // bonus applied even though the transition was fatal
-    }
-
-    @Test
+        @Test
     fun `Crossing a 10,000-point multiple within one Tick earns exactly one extra life`() {
         val web = LevelFactory.circleWeb(sides = 16)
         val initial = GameState(
@@ -2239,6 +2149,240 @@ class GameReducerTest {
         val oneCharge = GameState(status = GameStatus.Playing, zapperCharges = 1, enemies = emptyList())
         val (_, effectsOne) = GameReducer.reduce(oneCharge, GameIntent.ZapperPressed(randomSeed = 0))
         assertEquals(listOf(GameEffect.ZapperFiredRandom), effectsOne)
+    }
+
+    // === Enemy fire tests ===
+
+    @Test
+    fun `A deep Flipper fires when the shared timer expires, and the bullet climbs toward the player`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            level = 3,
+            enemySpawnTimerSec = 5f,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.3f, flipCooldown = 1f)),
+            enemyFireTimerSec = 0.01f,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemyBullets.size)
+        assertEquals(3, result.enemyBullets[0].lane)
+
+        // Enemy bullets travel outward -- depth INCREASING toward the rim, opposite the player's.
+        val next = GameReducer.reduce(
+            result.copy(enemyFireTimerSec = 5f),
+            GameIntent.Tick(frameTimeNanos = 1_033_333_334L),
+        ).first
+        assertTrue(next.enemyBullets[0].depth > result.enemyBullets[0].depth)
+    }
+
+    @Test
+    fun `Enemies close to the rim never fire`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            level = 3,
+            enemySpawnTimerSec = 5f,
+            // Past ENEMY_FIRE_MAX_DEPTH: point-blank fire would be undodgeable.
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.9f, flipCooldown = 1f)),
+            enemyFireTimerSec = 0.01f,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(emptyList<Any>(), result.enemyBullets)
+    }
+
+    @Test
+    fun `Only Flippers and Spikers shoot`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 41,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            spikerSpawnTimerSec = 5f,
+            fuseballSpawnTimerSec = 5f,
+            pulsarSpawnTimerSec = 5f,
+            tankerSpawnTimerSec = 5f,
+            enemies = listOf(
+                Enemy.Fuseball(id = 1, lane = 2, depth = 0.3f, jumpCooldown = 1f),
+                Enemy.Tanker(id = 2, lane = 5, depth = 0.3f, cargo = TankerCargo.FLIPPERS),
+            ),
+            enemyFireTimerSec = 0.01f,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(emptyList<Any>(), result.enemyBullets)
+    }
+
+    @Test
+    fun `An enemy bullet reaching the rim on the player's lane costs a life, elsewhere it just expires`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val onPlayerLane = GameState(
+            web = web,
+            playerLane = 3,
+            lives = 3,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            enemyFireTimerSec = 5f,
+            enemyBullets = listOf(EnemyBullet(id = 1, lane = 3, depth = 0.999f)),
+        )
+        val (hit, _) = GameReducer.reduce(onPlayerLane, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+        assertEquals(2, hit.lives)
+        assertEquals(emptyList<Any>(), hit.enemyBullets)
+
+        val elsewhere = onPlayerLane.copy(playerLane = 9)
+        val (missed, _) = GameReducer.reduce(elsewhere, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+        assertEquals(3, missed.lives)
+        assertEquals(emptyList<Any>(), missed.enemyBullets)  // still expires at the rim
+    }
+
+    @Test
+    fun `A player shot and an enemy shot meeting head-on destroy each other`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 3,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            enemyFireTimerSec = 5f,
+            isFiring = false,
+            projectiles = listOf(Projectile(id = 1, lane = 3, depth = 0.5f)),
+            enemyBullets = listOf(EnemyBullet(id = 1, lane = 3, depth = 0.5f)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(emptyList<Any>(), result.enemyBullets)
+        assertEquals(emptyList<Any>(), result.projectiles)
+    }
+
+    @Test
+    fun `Enemies do not shoot at all before their introduction level`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 1,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.3f, flipCooldown = 1f)),
+            enemyFireTimerSec = 0.01f,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(emptyList<Any>(), result.enemyBullets)
+    }
+
+    // === Warp dive tests (the warp is played, not watched) ===
+
+    @Test
+    fun `Clearing the wave starts the dive without an instant spike penalty`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 2,
+            score = 0,
+            lives = 3,
+            playerLane = 0,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            waveEnemiesRemaining = 0,
+            enemySpawnTimerSec = 5f,
+            spikes = mapOf(0 to 1f),  // fully grown spike on the player's own lane
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        // The old rule killed the player the instant the field cleared. Now the spike is something
+        // to steer away from during the dive, so clearing the wave costs nothing by itself.
+        assertEquals(GameStatus.Warping, result.status)
+        assertEquals(3, result.lives)
+        assertEquals(1000 * 2, result.score)  // level-clear bonus still awarded
+    }
+
+    @Test
+    fun `Diving into a spike on the player's lane costs a life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Warping,
+            playerLane = 0,
+            lives = 3,
+            lastFrameTimeNanos = 1_000_000_000L,
+            warpTimerSec = 1.1f,        // next tick descends to ~0.492
+            warpPlayerDepth = 0.55f,    // currently still above the spike's tip
+            spikes = mapOf(0 to 0.5f),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.lives)
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PlayerCapture)))
+    }
+
+    @Test
+    fun `Steering onto a clear lane during the dive avoids the spike entirely`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Warping,
+            playerLane = 4,             // steered off lane 0 before descending into it
+            lives = 3,
+            lastFrameTimeNanos = 1_000_000_000L,
+            warpTimerSec = 1.1f,
+            warpPlayerDepth = 0.55f,
+            spikes = mapOf(0 to 0.5f),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(3, result.lives)
+        assertEquals(GameStatus.Warping, result.status)
+    }
+
+    @Test
+    fun `A dive spike hit that takes the last life ends the game and records a new high score`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Warping,
+            playerLane = 0,
+            lives = 1,
+            score = 4_000,
+            highScoreAtStart = 1_000,
+            lastFrameTimeNanos = 1_000_000_000L,
+            warpTimerSec = 1.1f,
+            warpPlayerDepth = 0.55f,
+            spikes = mapOf(0 to 0.5f),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.lives)
+        assertEquals(GameStatus.GameOver, result.status)
+        assertEquals(true, result.isNewHighScore)
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.GameOver)))
+    }
+
+    @Test
+    fun `Drag still steers during a warp dive, but not once the game is over`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val diving = GameState(web = web, status = GameStatus.Warping, playerLane = 0)
+        val degreesPerLane = 360f / 16
+
+        val (steered, _) = GameReducer.reduce(diving, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+        assertEquals(1, steered.playerLane)
+
+        val over = GameState(web = web, status = GameStatus.GameOver, playerLane = 0)
+        val (unchanged, _) = GameReducer.reduce(over, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+        assertEquals(0, unchanged.playerLane)
     }
 
     // === Pause tests (the GameStatus.Paused gap the nav proposal flagged) ===

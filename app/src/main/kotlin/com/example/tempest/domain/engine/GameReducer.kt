@@ -1,6 +1,7 @@
 package com.example.tempest.domain.engine
 
 import com.example.tempest.domain.model.Enemy
+import com.example.tempest.domain.model.EnemyBullet
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.domain.model.TankerCargo
@@ -10,6 +11,7 @@ import com.example.tempest.presentation.game.GameState
 import com.example.tempest.presentation.game.GameStatus
 import com.example.tempest.presentation.game.HapticPattern
 import com.example.tempest.presentation.game.SoundId
+import com.example.tempest.presentation.game.ENEMY_FIRE_INTERVAL_SEC
 import com.example.tempest.presentation.game.WARP_DURATION_SEC
 
 private const val FLIPPER_SPEED = 0.3f          // depth/sec -> ~3.3s center-to-rim climb
@@ -43,6 +45,23 @@ private const val SUPERZAPPER_FULL_CLEAR_SCORE_PER_ENEMY = 50
 private const val SUPERZAPPER_RANDOM_KILL_SCORE = 100
 private const val EXTRA_LIFE_SCORE_THRESHOLD = 10_000
 private const val MAX_LIVES = 6
+
+// Enemy fire (reference: Tempest 2000's `alienfire`). Deliberately constrained rather than
+// "every enemy shoots whenever it likes":
+//  - one shared timer for the whole enemy side, so shot volume doesn't scale with enemy count
+//  - only Flippers and Spikers fire at all
+//  - only from the far part of the tube, never right on top of the player
+//  - slower than the player's own shots, and destructible by them
+private const val ENEMY_BULLET_SPEED = 1.4f          // ~43% of the player's 3.33
+private const val ENEMY_FIRE_MAX_DEPTH = 0.62f       // can't fire close to the rim
+private const val ENEMY_BULLET_COLLISION_TOLERANCE = 0.10f
+/** Enemies hold their fire for the first couple of levels. The reference lets them shoot from
+ * level 1, but this project introduces every other threat by level, and an unarmed opening level
+ * is what makes the controls learnable before the tube starts shooting back. */
+private const val ENEMY_FIRE_INTRO_LEVEL = 3
+
+/** Concurrent enemy shots allowed, rising with level and hard-capped. */
+private fun maxEnemyBulletsFor(level: Int): Int = minOf(3, level / 8) + 1
 
 // Arcade introduction levels: the cast arrives gradually rather than all five types from level 1.
 // Gating spawns on these is what makes the opening levels teachable instead of overwhelming.
@@ -181,6 +200,10 @@ object GameReducer {
                     waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
                     waveTotalThisLevel = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
                     warpTimerSec = 0f,
+                    warpPlayerDepth = 1f,
+                    enemyBullets = emptyList(),
+                    nextEnemyBulletId = 0L,
+                    enemyFireTimerSec = ENEMY_FIRE_INTERVAL_SEC,
                     highScoreAtStart = intent.highScoreAtStart,
                     isNewHighScore = false,
                     zapperCharges = 2,
@@ -188,7 +211,9 @@ object GameReducer {
             }
 
             is GameIntent.Drag -> {
-                if (state.status == GameStatus.Warping) {
+                // Steering stays live during a warp: the dive down the tube is played, not watched,
+                // and dodging onto a spike-free lane is the entire skill of it.
+                if (state.status == GameStatus.GameOver || state.status == GameStatus.Paused) {
                     state to emptyList()
                 } else {
                     val laneCount = state.web.vertices.size
@@ -319,12 +344,43 @@ object GameReducer {
                     }
 
                     GameStatus.Warping -> {
-                        // Warp transition in progress: no movement/spawning/collisions while warping,
-                        // just count the timer down, then complete the level transition.
+                        // The warp is a playable dive down the tube, not a cutscene. The player keeps
+                        // lane control the whole way and every hazard is disabled EXCEPT spikes --
+                        // which is what makes "avoid the spikes" the instruction the arcade prints
+                        // during this sequence.
                         val remaining = state.warpTimerSec - dtSec
+                        val divedDepth = (remaining / WARP_DURATION_SEC).coerceIn(0f, 1f)
+
+                        // A spike occupies depth 0..spikeLength on its lane. The diving player is
+                        // struck the moment they descend into the top of the spike on their lane.
+                        val spikeHere = state.spikes[state.playerLane] ?: 0f
+                        val struck = spikeHere > 0f &&
+                            divedDepth <= spikeHere && state.warpPlayerDepth > spikeHere
+
+                        if (struck) {
+                            val livesAfter = (state.lives - 1).coerceAtLeast(0)
+                            val diveEffects = mutableListOf<GameEffect>(
+                                GameEffect.PlaySound(SoundId.PlayerCapture),
+                                GameEffect.Vibrate(HapticPattern.Capture),
+                            )
+                            if (livesAfter <= 0) diveEffects += GameEffect.PlaySound(SoundId.GameOver)
+                            return state.copy(
+                                lives = livesAfter,
+                                // Hitting a spike ends the dive: on death the run is over, otherwise
+                                // the level still completes -- the life IS the cost of a bad line.
+                                status = if (livesAfter <= 0) GameStatus.GameOver else GameStatus.Warping,
+                                isNewHighScore = if (livesAfter <= 0) state.score > state.highScoreAtStart else state.isNewHighScore,
+                                warpTimerSec = if (livesAfter <= 0) 0f else 0.0001f,
+                                warpPlayerDepth = divedDepth,
+                                lastFrameTimeNanos = intent.frameTimeNanos,
+                                frameCount = state.frameCount + 1,
+                            ) to diveEffects
+                        }
+
                         if (remaining > 0f) {
                             state.copy(
                                 warpTimerSec = remaining,
+                                warpPlayerDepth = divedDepth,
                                 lastFrameTimeNanos = intent.frameTimeNanos,
                                 frameCount = state.frameCount + 1,
                             ) to emptyList()
@@ -355,6 +411,9 @@ object GameReducer {
                                 waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
                                 waveTotalThisLevel = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
                                 warpTimerSec = 0f,
+                                warpPlayerDepth = 1f,
+                                enemyBullets = emptyList(),
+                                enemyFireTimerSec = ENEMY_FIRE_INTERVAL_SEC,
                                 zapperCharges = 2,
                                 lastFrameTimeNanos = intent.frameTimeNanos,
                                 frameCount = state.frameCount + 1,
@@ -371,6 +430,21 @@ object GameReducer {
                     val movedProjectiles = state.projectiles
                         .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
                         .filter { it.depth > 0f }
+
+                    // 1b. Enemy bullets travel outward (depth increasing). Anything that reaches
+                    //     the rim on the player's lane is a hit; anything else that reaches the rim
+                    //     simply expires.
+                    var livesLostToBullets = 0
+                    val movedEnemyBullets = state.enemyBullets
+                        .map { it.copy(depth = it.depth + ENEMY_BULLET_SPEED * dtSec) }
+                        .filter { bullet ->
+                            if (bullet.depth < 1f) {
+                                true
+                            } else {
+                                if (bullet.lane == state.playerLane) livesLostToBullets += 1
+                                false
+                            }
+                        }
 
                     // Shared id counter -- declared here (before movement) rather than down in the
                     // spawn steps, because Tanker rim-splits (step 2b) need fresh ids too, and that
@@ -492,7 +566,7 @@ object GameReducer {
                     // 4. Fire-rate-limited projectile spawn
                     val fireRateSec = 0.15f  // ~6.7 shots/sec while held
                     var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
-                    var projectilesAfterSpawn = movedProjectiles
+                    var projectilesAfterSpawn: List<Projectile> = movedProjectiles
                     var nextId = state.nextProjectileId
                     if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
                         projectilesAfterSpawn = projectilesAfterSpawn + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
@@ -580,6 +654,48 @@ object GameReducer {
                         waveEnemiesRemaining -= 1
                     }
 
+                    // 5g. Enemy fire. One shared timer, only Flippers and Spikers, only from deep
+                    //     in the tube, and only while under the level's concurrency cap.
+                    var enemyFireTimer = state.enemyFireTimerSec - dtSec
+                    var enemyBulletsAfterFiring = movedEnemyBullets
+                    var nextBulletId = state.nextEnemyBulletId
+                    if (enemyFireTimer <= 0f && state.level >= ENEMY_FIRE_INTRO_LEVEL) {
+                        enemyFireTimer = ENEMY_FIRE_INTERVAL_SEC
+                        if (enemyBulletsAfterFiring.size < maxEnemyBulletsFor(state.level)) {
+                            val shooters = enemiesAfterSpawn.filter { enemy ->
+                                (enemy is Enemy.Flipper || enemy is Enemy.Spiker) &&
+                                    enemy.depth <= ENEMY_FIRE_MAX_DEPTH
+                            }
+                            if (shooters.isNotEmpty()) {
+                                // Seeded pick, same externalize-the-randomness rule the rest of the
+                                // reducer follows -- no Random call in here.
+                                val shooter = shooters[intent.randomSeed.mod(shooters.size)]
+                                enemyBulletsAfterFiring = enemyBulletsAfterFiring + EnemyBullet(
+                                    id = nextBulletId, lane = shooter.lane, depth = shooter.depth,
+                                )
+                                nextBulletId += 1
+                            }
+                        }
+                    }
+
+                    // 5f. Player shots can destroy enemy shots head-on: same lane, closing depths
+                    //     within tolerance. Both are consumed. This is what makes incoming fire a
+                    //     thing to answer rather than something to only dodge.
+                    val shotDownBulletIds = mutableSetOf<Long>()
+                    val bulletKilledProjectileIds = mutableSetOf<Long>()
+                    for (bullet in enemyBulletsAfterFiring) {
+                        val hit = projectilesAfterSpawn.firstOrNull { p ->
+                            p.id !in bulletKilledProjectileIds && p.lane == bullet.lane &&
+                                kotlin.math.abs(p.depth - bullet.depth) < ENEMY_BULLET_COLLISION_TOLERANCE
+                        }
+                        if (hit != null) {
+                            shotDownBulletIds += bullet.id
+                            bulletKilledProjectileIds += hit.id
+                        }
+                    }
+                    val survivingEnemyBullets = enemyBulletsAfterFiring.filter { it.id !in shotDownBulletIds }
+                    projectilesAfterSpawn = projectilesAfterSpawn.filter { it.id !in bulletKilledProjectileIds }
+
                     // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both
                     //    removed, +score (type-dependent, see scoreFor()), +sound (soundFor()). Each
                     //    projectile can only destroy one enemy (track consumed projectile ids). A
@@ -637,7 +753,11 @@ object GameReducer {
                     //    (pulsarDischargeHitsThisTick) and is folded into `lives` here, but Pulsar
                     //    itself is never removed by it. Every life lost plays PlayerCapture + a Capture
                     //    haptic; a fatal hit additionally plays GameOver.
-                    var lives = state.lives - pulsarDischargeHitsThisTick
+                    var lives = state.lives - pulsarDischargeHitsThisTick - livesLostToBullets
+                    repeat(livesLostToBullets) {
+                        tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
+                        tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
+                    }
                     repeat(pulsarDischargeHitsThisTick) {
                         tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
                         tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
@@ -688,21 +808,12 @@ object GameReducer {
                         // a separate penalty for a hazard active at the moment of transition, not a
                         // reversal of having cleared the level.
                         finalScore += LEVEL_CLEAR_SCORE_PER_LEVEL * state.level
-                        val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
-                        if (currentLaneSpike >= SPIKE_DEATH_THRESHOLD) {
-                            finalLives = (finalLives - 1).coerceAtLeast(0)
-                            tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
-                            tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
-                        }
-                        if (finalLives <= 0) {
-                            finalStatus = GameStatus.GameOver
-                            isNewHighScore = finalScore > state.highScoreAtStart
-                            tickEffects += GameEffect.PlaySound(SoundId.GameOver)
-                        } else {
-                            finalStatus = GameStatus.Warping
-                            warpTimer = WARP_DURATION_SEC
-                            tickEffects += GameEffect.PlaySound(SoundId.LevelClear)
-                        }
+                        // No instant spike check here any more: a lethal spike on the player's lane
+                        // is resolved during the dive itself (see the Warping branch), where the
+                        // player still has the chance to steer off it.
+                        finalStatus = GameStatus.Warping
+                        warpTimer = WARP_DURATION_SEC
+                        tickEffects += GameEffect.PlaySound(SoundId.LevelClear)
                     }
 
                     // Extra life every EXTRA_LIFE_SCORE_THRESHOLD pts, capped at MAX_LIVES held
@@ -741,6 +852,9 @@ object GameReducer {
                         spikes = spikesAfterShooting.toMap(),
                         enemiesSpawnedThisLevel = enemiesSpawnedThisLevel,
                         waveEnemiesRemaining = waveEnemiesRemaining,
+                        enemyBullets = survivingEnemyBullets,
+                        nextEnemyBulletId = nextBulletId,
+                        enemyFireTimerSec = enemyFireTimer,
                         warpTimerSec = warpTimer,
                     ) to tickEffects.toList()
                     }

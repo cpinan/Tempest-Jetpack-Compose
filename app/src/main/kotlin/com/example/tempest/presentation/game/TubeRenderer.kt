@@ -13,6 +13,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import com.example.tempest.domain.model.Enemy
+import com.example.tempest.domain.model.EnemyBullet
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.PulsarPulseState
 import com.example.tempest.domain.model.WebShape
@@ -230,6 +231,8 @@ fun TubeRenderer(
     playerLane: Int = 0,
     projectiles: List<Projectile> = emptyList(),
     enemies: List<Enemy> = emptyList(),
+    enemyBullets: List<EnemyBullet> = emptyList(),
+    playerDepth: Float = 1f,
     spikes: Map<Int, Float> = emptyMap(),
     warpProgress: Float = 0f,
     paletteIndex: Int = 0,
@@ -321,6 +324,17 @@ fun TubeRenderer(
             drawLine(TempestColors.Green, center - across * half, center + across * half, strokeWidth = 3f)
         }
 
+        // Enemy shots: amber dashes closing on the player, deliberately the same visual language
+        // as the player's green ones so the head-on collision reads as two shots meeting.
+        for (bullet in enemyBullets) {
+            if (bullet.lane !in web.vertices.indices) continue
+            val center = projection.laneCenter(bullet.lane, bullet.depth)
+            val across = projection.laneAxis(bullet.lane).second
+            val half = projection.laneWidth(bullet.lane, bullet.depth) * 0.26f
+            drawLine(TempestColors.Orange.copy(alpha = 0.3f), center - across * half, center + across * half, strokeWidth = 8f)
+            drawLine(TempestColors.Orange, center - across * half, center + across * half, strokeWidth = 3f)
+        }
+
         // Enemies: each spans its lane wedge, sized by that wedge's on-screen width at its depth.
         for (enemy in enemies) {
             if (enemy.lane !in web.vertices.indices) continue
@@ -344,9 +358,10 @@ fun TubeRenderer(
             }
         }
 
-        // Player claw: straddles its whole lane on the near rim, prongs reaching into the tube.
+        // Player claw: straddles its whole lane. Normally on the near rim, but during a warp it
+        // rides `playerDepth` down the tube, shrinking with perspective as it dives.
         if (playerLane in web.vertices.indices) {
-            val (edgeA, edgeB) = projection.laneEdges(playerLane, 1f)
+            val (edgeA, edgeB) = projection.laneEdges(playerLane, playerDepth)
             val along = projection.laneAxis(playerLane).first
             drawClaw(edgeA, edgeB, along, entityCap, TempestColors.Magenta)
         }

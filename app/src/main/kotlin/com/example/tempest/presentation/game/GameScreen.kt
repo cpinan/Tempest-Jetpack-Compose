@@ -116,6 +116,8 @@ fun GameScreen(
             playerLane = state.playerLane,
             projectiles = state.projectiles,
             enemies = state.enemies,
+            enemyBullets = state.enemyBullets,
+            playerDepth = if (state.status == GameStatus.Warping) state.warpPlayerDepth else 1f,
             spikes = state.spikes,
             warpProgress = warpProgress,
             paletteIndex = LevelFactory.paletteIndexFor(state.level),
