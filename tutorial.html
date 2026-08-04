@@ -348,7 +348,7 @@
       <a class="nav-item" data-status="done" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
       <a class="nav-item" data-status="done" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
       <a class="nav-item" data-status="done" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
+      <a class="nav-item" data-status="done" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Testing pass</span></a>
@@ -2527,12 +2527,124 @@ GameScreen(
 
     <section class="phase" id="phase-12">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 12</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 12</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Remaining web shapes + recoloring</h2>
         <p class="phase-goal">Toward all 16 shapes, and the palette shift that makes the level-17
           repeat cycle visually distinct.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 12.</div></div>
+
+      <div class="content-col">
+        <h3>Two generators already covered most of the roster — only one was new</h3>
+        <p>
+          Growing from 2 shapes to 7 turned out to need almost no new geometry.
+          <code>circleWeb(sides)</code> was never actually "the 16-lane circle generator" — it's a
+          general regular-polygon-on-the-unit-circle generator that happened to only ever be called
+          with <code>sides = 16</code> until now. A square is <code>circleWeb(4)</code>. A triangle
+          is <code>circleWeb(3)</code>. Same story for <code>openArcWeb(sides, spanDegrees)</code> —
+          a narrow 40° span reads as a flat wedge, completely different from the existing 270°
+          horseshoe, for free. Only one shape needed real new math: a star/cross silhouette, which
+          neither existing generator could produce (both only ever place vertices at a constant
+          radius):
+        </p>
+        <pre><code>fun starWeb(points: Int, innerRadius: Float = 0.4f): WebShape {
+    val vertices = mutableListOf&lt;Offset&gt;()
+    val totalVertices = points * 2
+    for (i in 0 until totalVertices) {
+        val angle = 2 * PI * i / totalVertices
+        val radius = if (i % 2 == 0) 1f else innerRadius   // alternate outer tip / inner corner
+        vertices.add(Offset((radius * cos(angle)).toFloat(), (radius * sin(angle)).toFloat()))
+    }
+    return WebShape(vertices, closed = true)
+}</code></pre>
+        <p>
+          A wide <code>innerRadius</code> (0.5) with few points (4) reads more like a plus/cross
+          than a sharp star — same function, just different parameters, rather than writing separate
+          cross-specific geometry. <code>shapes</code> grew from a 2-entry list to 7, each new entry
+          just a lambda calling one of these three generators with different arguments — the
+          <code>webFor(level) = shapes[(level-1) % shapes.size]()</code> cycle math from Chapter 8
+          didn't need to change at all, it already worked for any list length.
+        </p>
+
+        <h3>Why none of this touched the reducer</h3>
+        <p>
+          Worth stating plainly since it's easy to assume a "new shapes" phase would ripple through
+          movement/collision code: it doesn't, because gameplay has been lane-<em>index</em>-based
+          since Chapter 4, never vertex-<em>position</em>-based. <code>Drag</code>'s lane-snap math
+          only ever cares about <code>laneCount</code> and <code>closed</code>; collision/capture
+          only compare lane indices and depth. Vertex <em>positions</em> are consumed exactly once,
+          in <code>TubeRenderer</code>, for projection and the spike-direction vector. A star-shaped
+          web plays identically to a circular one from the reducer's point of view — only the
+          picture changes.
+        </p>
+
+        <h3>Recoloring the tube, and only the tube</h3>
+        <p>
+          <code>paletteIndexFor(level)</code> has existed since Chapter 8 but had no consumer until
+          now — this chapter finally wires it into <code>TubeRenderer</code>:
+        </p>
+        <pre><code>val TubePalette: List&lt;Color&gt; = listOf(Cyan, Violet, Orange, TealBright)
+
+// TubeRenderer:
+val tubeColor = TempestColors.TubePalette[paletteIndex.mod(TempestColors.TubePalette.size)]</code></pre>
+        <p>
+          Deliberately narrow in scope: only the tube's own lane lines, border, and center dot read
+          from the palette. Spikes stay <code>CyanDim</code>, projectiles stay <code>Green</code>,
+          every enemy keeps its own established per-type color, the player marker stays
+          <code>Magenta</code> — none of that is "the level's palette," it's fixed gameplay-entity
+          signaling that has to stay legible and consistent regardless of which of the 4 tube hues
+          is currently active. Recoloring everything would have been a smaller diff and a worse
+          decision.
+        </p>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>A Chapter 8 test hardcoded an assumption this chapter was always going to
+          break, and the delegate caught it rather than quietly "fixing" it.</strong>
+          <code>GameReducerTest.kt</code> had a leftover test from when <code>shapes</code> only had
+          2 entries, asserting that level 3 wraps back to <code>circleWeb(16)</code> — true then,
+          false now that <code>shapes</code> has 7 entries and level 3 is a real, distinct square.
+          The delegate was instructed not to touch <code>GameReducerTest.kt</code>, correctly
+          treated that as a real constraint, and stopped to ask rather than silently editing a file
+          outside its assigned scope or leaving a broken build. The right call on review: the new
+          <code>LevelFactoryTest.kt</code> already covers the exact same behavior more precisely (all
+          7 shapes' signatures, not just 3), so the old test was superseded, not just wrong — deleted
+          as a stale duplicate rather than patched, which is a cleaner outcome than either leaving it
+          broken or updating its numbers in place.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Diff reviewed line-for-line against the exact code handed to the delegate — byte-for-
+          byte match across all 5 files (4 edits + 1 new test file). Independently rebuilt; caught the
+          one stale-test failure above and removed it myself rather than asking the delegate to touch
+          a file it was told not to. 106/106 green afterward (100 `GameReducerTest` + 6 new
+          `LevelFactoryTest`). On-device: SkillStep-jumped straight to level 4 and confirmed a real
+          triangle renders (not just three lanes on a circle — an actual three-vertex closed
+          polygon), then jumped to level 23 (tier 1) and confirmed the tube's lane lines/border/
+          center dot render in Violet instead of Cyan, while the spike jitter at center and the
+          player's rim marker kept their normal fixed colors throughout — exactly the "recolor the
+          tube only" scope specified, confirmed visually, not just by code review.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>7 distinct web shapes exist and cycle correctly (up from 2) — confirmed both by
+              unit test (all 7 signatures pairwise distinct) and on-device (a real rendered
+              triangle, not just an assumption from the vertex count).</li>
+            <li>Level 17+ reads as visually distinct from levels 1-16 via a real palette shift —
+              confirmed on-device (Violet tube at level 23, tier 1) — not yet all the way to a full
+              16-shape roster; that's still open toward spec.md §4's stretch-goal checklist, not a
+              gap in this phase's own scope.</li>
+            <li>Gameplay logic required zero changes — confirmed by not touching
+              <code>GameReducer.kt</code>/<code>GameContract.kt</code> at all this phase.</li>
+            <li>All 106 tests pass across `GameReducerTest` (100) and the new `LevelFactoryTest` (6).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-13">
