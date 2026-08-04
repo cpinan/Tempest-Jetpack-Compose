@@ -345,7 +345,7 @@
       <a class="nav-item" data-status="done" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
       <a class="nav-item" data-status="done" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
       <a class="nav-item" data-status="done" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
+      <a class="nav-item" data-status="done" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
@@ -2020,12 +2020,200 @@ val scale = min(size.width, size.height) / 2f * 0.8f * (1f - warpProgress)</code
 
     <section class="phase" id="phase-9">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 09</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 09</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Game over, high score, SkillStep</h2>
         <p class="phase-goal">Closing the full loop: death, initials entry, persistence, and the
           real SkillStep starting-level picker.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 9.</div></div>
+
+      <div class="content-col">
+        <p class="dim">
+          Split into two delegations — the domain/persistence half (9a) and the UI/nav half (9b) —
+          because it touches more surface than any prior single phase: a new repository layer, a
+          reducer state machine change, an overlay, and a nav-ownership-sensitive callback. Splitting
+          kept each diff reviewable on its own, the same reasoning Chapter 11 will apply per-enemy.
+        </p>
+
+        <h3>9a — the reducer still can't touch DataStore, so the caller hands it a number</h3>
+        <p>
+          <code>GameReducer</code> has been `android.*`-free since Chapter 1 and stays that way here.
+          It can't read the persisted high score itself, so it doesn't try — <code>StartGame</code>
+          just gains a second parameter, and the reducer treats it as an opaque baseline for the rest
+          of the run:
+        </p>
+        <pre><code>data class StartGame(val startLevel: Int, val highScoreAtStart: Int = 0) : GameIntent</code></pre>
+        <p>
+          Whoever calls <code>StartGame</code> (Chapter 9b's <code>GameScreen</code>) is responsible
+          for actually reading DataStore first. The reducer just remembers the number it was handed
+          and compares against it at every point a run can end.
+        </p>
+
+        <h3>Three death paths, one comparison, computed against the right score each time</h3>
+        <p>
+          By this chapter there are three separate places in the reducer where a run can end:
+          lethal-spike lane transition (<code>Drag</code>, Chapter 7), enemy capture (<code>Tick</code>
+          step 8, Chapter 6), and lethal-spike-at-warp (<code>Tick</code> step 9, Chapter 8). All three
+          now set <code>isNewHighScore</code>, and the easy mistake is comparing against the wrong
+          score — <code>state.score</code> is one tick stale inside <code>Tick</code>, since steps 6-7
+          can still add points the same tick death happens:
+        </p>
+        <pre><code>val finalScore = state.score + scoreGain + spikeScoreGain
+// ...
+val newStatus = if (lives &lt;= 0) GameStatus.GameOver else state.status
+var isNewHighScore = if (lives &lt;= 0) finalScore &gt; state.highScoreAtStart else state.isNewHighScore
+// ...step 9 reuses the same finalScore for its own GameOver branch</code></pre>
+        <p class="dim">
+          <code>Drag</code>'s death path doesn't need this distinction — nothing there changes score
+          in the same intent, so comparing against the unmodified <code>state.score</code> is already
+          correct.
+        </p>
+
+        <h3>Generalizing Chapter 8's gate, closing a bug two chapters after it was flagged</h3>
+        <p>
+          Chapter 8 added a `Warping`-only short-circuit to `Tick` and explicitly deferred
+          generalizing it. Chapter 8's own on-device pass then reproduced the predicted symptom live
+          — `frameCount` read 3083 a few seconds after a scripted death, because `GameOver` still ran
+          the full movement/spawn/collision pipeline. This chapter closes it by switching the
+          Warping-only `if` to a `when` over all four `GameStatus` values:
+        </p>
+        <pre><code>when (state.status) {
+    GameStatus.GameOver, GameStatus.Paused -&gt; {
+        // no movement, spawning, or collisions -- just bookkeeping
+        state.copy(lastFrameTimeNanos = intent.frameTimeNanos, frameCount = state.frameCount + 1) to emptyList()
+    }
+    GameStatus.Warping -&gt; { /* Chapter 8's countdown/completion logic, untouched */ }
+    GameStatus.Playing -&gt; { /* the full 9-step pipeline */ }
+}</code></pre>
+        <p>
+          `Paused` gets the same treatment even though nothing can reach that status yet (no
+          `PauseToggle` intent exists) — cheap to cover now, and it means whichever future phase adds
+          pause doesn't have to remember to come back and gate `Tick` for it.
+        </p>
+
+        <h3>9b — GameEffect finally does something</h3>
+        <p>
+          <code>GameEffect</code> had been an empty marker interface since Chapter 1, with a comment
+          predicting Chapter 6 would fill it in (Chapter 6 didn't end up needing it — another small
+          doc/reality drift, harmless, noted and left alone). This chapter is the one that actually
+          uses it, for exactly the two side effects that have to cross out of the pure reducer:
+        </p>
+        <pre><code>sealed interface GameEffect {
+    data class SaveHighScore(val score: Int, val initials: String) : GameEffect
+    data object RequestExitToMenu : GameEffect
+}</code></pre>
+        <p>
+          <code>GameScreen</code> collects <code>viewModel.effects</code> for the first time and
+          routes each variant to where it belongs — <code>SaveHighScore</code> to the repository,
+          <code>RequestExitToMenu</code> to a plain callback. Critically, that callback is the
+          <em>only</em> thing that crosses the `GameScreen` boundary — `GameScreen` still never sees
+          a `NavController`, matching the ownership rule Chapter 2 established:
+        </p>
+        <pre><code>// GameScreen.kt
+fun GameScreen(startLevel: Int, onExitToMenu: () -&gt; Unit, ...) { /* ... */ }
+
+// TempestNavHost.kt -- the only place that ever calls navigate()
+GameScreen(
+    startLevel = route.startLevel,
+    onExitToMenu = {
+        navController.navigate(Route.Menu) {
+            popUpTo(Route.Menu) { inclusive = true }
+            launchSingleTop = true
+        }
+    },
+)</code></pre>
+
+        <h3>Manual DI without Hilt: a factory, not a singleton</h3>
+        <p>
+          <code>GameViewModel</code> now needs a <code>HighScoreRepository</code>, which needs a
+          <code>Context</code> — something a plain no-arg <code>ViewModel()</code> can't supply.
+          Rather than reach for Hilt (explicitly deferred to the stretch list, spec.md §6), a small
+          companion factory does it by hand:
+        </p>
+        <pre><code>companion object {
+    fun factory(context: Context) = viewModelFactory {
+        initializer { GameViewModel(HighScoreDataStoreImpl(context.applicationContext)) }
+    }
+}
+// GameScreen: viewModel(factory = GameViewModel.factory(LocalContext.current))</code></pre>
+        <p class="dim">
+          <code>HighScoreDataStoreImpl</code> gets constructed twice independently — once here, once
+          in <code>MenuScreen</code> — and that's fine, not a bug to chase down. AndroidX's
+          <code>preferencesDataStore</code> property delegate caches the real <code>DataStore</code>
+          instance per underlying <code>Application</code> object, so both call sites resolve to the
+          same file safely. Reached for a singleton wrapper here and it would've been an unrequested
+          abstraction solving a problem that doesn't exist.
+        </p>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>Z-order determines which composable wins a tap, and the GameOver overlay has
+          to be laid out with that in mind.</strong> The Fire button and the full-screen drag detector
+          both register their own pointer input on the same <code>Box</code> the overlay lives in.
+          Compose resolves overlapping pointer input by z-order — last child drawn wins — so the
+          GameOver overlay has to be the <em>last</em> child in that <code>Box</code>, after the Fire
+          button, or a tap on "MENU" positioned over the Fire button's corner would fire the gun
+          instead of dismissing the overlay. Confirmed correct on-device (see below): submitting
+          initials and tapping MENU both landed exactly where expected, including near the Fire
+          button's screen region.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>The delegate edited <code>build.gradle.kts</code> despite an explicit
+          instruction not to</strong> — added <code>disable += "MutableCollectionMutableState"</code>
+          to the lint block. Same shape of violation Chapter 5 caught (an unauthorized edit to a file
+          outside the phase's scope), so it got the same treatment: don't take it on faith, verify.
+          Reverting the line and running <code>lintDebug</code> directly reproduced a genuine
+          <code>NoClassDefFoundError</code> crash in <code>MutableCollectionMutableStateDetector</code>
+          when analyzing this chapter's new <code>mutableStateOf()</code> usage — lint's own crash
+          output named the exact same disable as the fix. Same category of tooling bug as Chapter 5's
+          <code>MultipleAwaitPointerEventScopes</code>, independently reproduced before restoring the
+          line, not accepted just because the delegate said so.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Both diffs reviewed line-for-line against the exact algorithms/code handed to the
+          delegates — byte-for-byte match on every file except the one flagged above. Independently
+          rebuilt both times; 51/51 reducer tests green (41 prior + 10 new in 9a; 9b touches no
+          reducer code). On-device, this chapter got the most thorough pass yet — the full loop, not
+          a spot check: cleared app data for a true first-run state, drove the SkillStep drag gesture
+          (level 1→19), started a run, let a stationary capture end it with <code>score: 0</code> and
+          confirmed the plain MENU-only overlay (not a new high score against a baseline of 0),
+          confirmed <code>RequestExitToMenu</code> correctly cleared the back stack (system-back from
+          Menu backgrounded the app, it did not resurrect Game), relaunched, killed one Flipper for
+          <code>score: 150</code>, let a second death happen, confirmed the initials-entry variant of
+          the overlay, typed real initials via <code>adb shell input text</code>, submitted, watched
+          the overlay swap itself to the MENU variant with no extra local state needed, and confirmed
+          <code>HIGH SCORE: 150</code> actually reads back correctly on the Menu screen — real
+          DataStore round-trip, not just an in-memory state change. Incidentally re-confirmed Chapter
+          8's warp still fires correctly post-Phase-9 (level auto-advanced 19→20 mid-run, open web
+          rendered) — no regression from the `Tick` gating refactor.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Full loop closes: Menu (real SkillStep) → Game → death → GameOver overlay → initials
+              entry on a genuine new high score → Menu, persisted across the DataStore round-trip —
+              confirmed on-device, both the plain and new-high-score overlay variants.</li>
+            <li><code>RequestExitToMenu</code> triggers <code>popUpTo(Menu){inclusive=true}</code>;
+              back-stack verified clean via a real system-back press exiting the app, not un-dying
+              the last run.</li>
+            <li><code>Tick</code> is gated on <code>status == Playing</code> for real now — `GameOver`
+              and `Paused` both confirmed inert (enemies/spikes/score unchanged across ticks in unit
+              tests; the on-device `frameCount`-runaway symptom from Chapter 8 does not reproduce).</li>
+            <li><code>GameScreen</code> still never references <code>NavController</code> — only a
+              plain <code>onExitToMenu</code> callback crosses the boundary, wired exclusively by
+              <code>TempestNavHost</code>.</li>
+            <li>All 51 reducer tests pass (41 prior + 10 new this chapter); 9b adds no automated
+              tests by design, deferred to Chapter 15 alongside the rest of the nav/UI test backlog.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-10">

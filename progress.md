@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 12 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 9/17 chapters written
+**Last updated:** 2026-08-04 · **Repo:** git initialized, 16 commits, builds green
+(`./gradlew build` passing) · **Tutorial:** 10/17 chapters written
 
 ---
 
@@ -21,6 +21,8 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 | 6 | Flipper enemy: `Enemy` sealed interface (+ `Flipper`), deterministic flip-toward-player (`stepTowardPlayer`, no RNG), 6-step ordered `Tick` handler (move projectiles → move/flip enemies → spawn projectile → spawn enemy → collisions → captures), score/lives HUD, amber enemy rendering, 10 more reducer tests (25 total) | Haiku (delegated) | Reviewed diff — clean, matched the specified algorithm exactly, plus two legitimate unrequested fixes (`StartGame` now resets enemy/score/lives state, `lives` clamped ≥0) that were correct to keep. Independently rebuilt + installed; a real capture happened live on-device (`lives: 3→0`, `status→GameOver`) unprompted during a routine wait — stronger evidence than staging it deliberately would have been |
 | 7 | Spikes, baseline per-lane: `spikes: Map<Int,Float>` growing from center outward, lethal-lane-transition check in `Drag` (reuses Phase 6's lives/GameOver pattern), two more `Tick` steps (growth + shoot-to-shrink with explicit enemy-collision precedence), jagged `CyanDim` rendering, 8 more reducer tests (33 total, not 41 — see Phase 8 row, the 41-total figure in this row and in `tutorial.html`'s Chapter 7 was an off-by-8 error caught while writing Chapter 8) | Haiku (delegated) | Reviewed diff — clean, matched the specified algorithm exactly, correctly extended the existing 6-step pipeline rather than bolting on a parallel one. Independently rebuilt + installed; growth confirmed unambiguous across two screenshots ~9s apart; shoot-to-shrink confirmed via `score: 180` (consistent with one enemy kill + three spike hits) and a visibly "knocked back" center after firing, backed by an exact-match unit test for the precise shrink amount |
 | 8 | Warp transition + second (open) web shape: `WARP_DURATION_SEC` const, `GameState.level`/`enemiesSpawnedThisLevel`/`warpTimerSec`, `Tick`'s `Warping` branch hard-gates the existing 8-step pipeline (countdown → level++/web reload/per-level state reset, score+lives preserved), warp trigger = field empty AND ≥1 enemy spawned this level (guards instant-warp-on-start), spike-on-warp check (lethal spike on player's lane costs a life, `GameOver` pre-empts `Warping`), `LevelFactory.openArcWeb` (unit-vector arc, `closed=false`) + generic `shapes`-list modulo cycle replacing the old always-`circleWeb(16)` placeholder, radial zoom-to-center render (`scale *= 1f - warpProgress`), 8 more reducer tests (41 total) | Haiku (delegated) | Reviewed diff line-for-line against the exact algorithm handed to the delegate — byte-for-byte match, zero deviations, zero out-of-scope edits across all 6 touched files. Independently rebuilt (`BUILD SUCCESSFUL`) and re-ran the full suite myself (41/41 green, not just trusting the delegate's report). Installed + launched on-device: `level: 1` renders correctly, normal play unaffected. Did **not** capture a live full warp on-device — clearing every Flipper across 16 lanes isn't practical via quick scripted taps — so the warp state machine's correctness rests on the reducer's exhaustive unit tests (incl. the real-`LevelFactory` open-web boundary test this phase exists to add), not a staged on-device recording. Incidentally reconfirmed the Chapter 6 "`Tick` not gated on `status==Playing`" gap live: a scripted attempt hit `GameOver` in ~2s, but `frameCount` read 3083 by the next screenshot — confirms the Phase 9 known-gap prediction, nothing new to fix |
+
+| 9 | Game over, high score, SkillStep — split into 9a (domain/persistence) + 9b (UI/nav): `HighScoreRepository` + DataStore impl (spec.md §15 schema), `GameState.isNewHighScore`/`highScoreAtStart` computed at all 3 death paths against the correct per-tick score, `SubmitInitials`/`ExitToMenu` intents give `GameEffect` its first real variants (`SaveHighScore`/`RequestExitToMenu`), `Tick`'s `Warping`-only gate generalized to a `when` covering `GameOver`/`Paused` too (closes the Phase 8 known gap), `GameScreen`'s GameOver `VectorPanel` overlay (conditional initials entry, z-order-correct over the Fire button), `GameViewModel` manual-DI factory, real `MenuScreen` SkillStep picker (drag gesture, 1..99, persisted), `TempestNavHost` wires `onExitToMenu` to `popUpTo(Menu){inclusive=true}`, 10 more reducer tests (51 total) | Haiku (delegated, 2 calls) | Reviewed both diffs line-for-line — byte-for-byte match except one unauthorized `build.gradle.kts` edit in 9b (a lint disable), independently reproduced the underlying lint crash before accepting it rather than trusting the claim (same scrutiny Phase 5's similar case got). Independently rebuilt both times, 51/51 green. On-device: the most thorough pass yet — cleared app data for a true first run, drove the SkillStep drag (1→19), verified both overlay variants (plain MENU at score 0, initials-entry at score 150), typed real initials via `adb shell input text`, confirmed `HIGH SCORE: 150` reads back correctly after a real DataStore round-trip, confirmed system-back after `RequestExitToMenu` backgrounds the app rather than resurrecting Game, and incidentally reconfirmed Chapter 8's warp still fires correctly post-refactor (level auto-advanced 19→20 mid-run) |
 
 Phase 0/1 tutorial chapters were written *before* implementation and matched the shipped code
 exactly. Phases 2-7's chapters were written *after*, from the real (and reviewed/corrected) code.
@@ -57,16 +59,10 @@ dead code (nothing set or read it; `GameScreen` gets the web straight from
    finding about the project. Lint's own crash output names the correct workaround
    (`disable += "MultipleAwaitPointerEventScopes"`), now applied with an explanatory comment.
 
-**Known gap flagged for Phase 9 (not fixed now — deliberately adjacent, not this phase's job):**
-nothing gates the `Tick` handler on `status == Playing`. After a real on-device capture set
-`GameOver`, the emulator kept spawning/climbing enemies indefinitely in the background with no UI
-to show for it. Phase 9 owns the `GameOver` transition's UI/effects — pausing the simulation
-belongs with that work, not bolted onto Phase 6 after the fact. **Reconfirmed live during Phase 8's
-on-device pass:** a scripted attempt hit `GameOver` within ~2s of starting, but `frameCount` read
-3083 by the next screenshot a few seconds later — the background simulation is still running,
-exactly as predicted. Phase 8 deliberately added its own narrower `Warping`-only gate (`Tick`
-short-circuits entirely while `status == Warping`) rather than generalizing it to also cover
-`GameOver` — that generalization is still Phase 9's job, not pulled forward.
+**Known gap flagged since Phase 6, closed in Phase 9a:** nothing gated the `Tick` handler on
+`status == Playing` — `GameOver` (and `Paused`, never reachable yet but covered defensively) now
+short-circuit the same way Phase 8's `Warping` branch already did. Confirmed via unit test and via
+the *absence* of the Phase 8 `frameCount`-runaway symptom during Phase 9's on-device pass.
 
 **Testing friction noted during Phase 7 (not a bug, just a fact about the current build):**
 Phase 6's Flipper capture works well enough that a stationary, unattended player reliably dies
@@ -80,13 +76,13 @@ before they could be shot down. Didn't chase a workaround this time; the reducer
 the warp state machine, same evidence-substitution call as Phase 7's spike-growth verification.
 
 **Current wiring:** `MainActivity` → `TempestTheme { TempestNavHost() }` → Splash→Menu→Game live,
-Game screen renders the tube + player + projectiles + Flipper enemies + growing per-lane spikes,
-real game loop running via `withFrameNanos`. Levels now cycle between a closed 16-lane circle and
-an open 10-lane arc (`LevelFactory`'s `shapes` list, generic modulo cycle), and clearing a level's
-enemies triggers a real `Warping` transition (radial zoom-to-center) before advancing `level` and
-resetting per-level state. First real enemy, first real collision/scoring, first real way to lose,
-two independent ways to lose a life (capture, lethal lane-transition/lethal spike-at-warp), first
-real level progression.
+full loop closes Game→GameOver→Menu and back. Menu has a real SkillStep drag picker (persisted) and
+a live high-score readout; Game renders the tube + player + projectiles + Flipper enemies + growing
+per-lane spikes + a GameOver overlay with conditional initials entry, real game loop via
+`withFrameNanos`, gated off entirely during `GameOver`/`Paused`/`Warping`. Levels cycle between a
+closed 16-lane circle and an open 10-lane arc, warping between them on clear. High score + last
+SkillStep level persist for real via DataStore across app restarts (verified with `pm clear` +
+relaunch, not just within a session). First full playable core loop, start to finish.
 
 ---
 
@@ -94,7 +90,6 @@ real level progression.
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 9 | Game over, high score, SkillStep picker | Haiku | Should also gate `Tick` on `status == Playing` (see known gap above) |
 | 10 | Superzapper 2-charge rule | Haiku | Corrected rule per spec §2 (not "1/level, reset every 4") |
 | 11 | Full enemy roster: Tanker (cargo variants), Spiker, Fuseball, Pulsar | Haiku, 4 sub-delegations | Largest phase — one enemy per agent call |
 | 12 | Remaining web shapes toward 16 + palette recoloring | Haiku | |
@@ -103,25 +98,25 @@ real level progression.
 | 15 | Testing pass: backfill reducer/nav coverage | Haiku | |
 | 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
 
-Tutorial chapters for phases 9–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
+Tutorial chapters for phases 10–16 exist as placeholder stubs in `tutorial.html`'s sidebar; each
 gets written for real once its phase is built and reviewed, per the workflow in `delegation_plan.md` §3.
 
 ---
 
 ## Next action — resume here
 
-**Phase 9 (game over, high score, SkillStep picker), delegated to Haiku, not yet started.**
+**Phase 10 (superzapper 2-charge rule), not yet started.** A multi-phase run (9→13) is in progress
+in the current session; if resuming cold instead, treat each phase independently per the workflow
+below.
 
-To resume this project in a fresh session: read this file, then `spec.md` §8.1/§8.2/§8.6 (Game Over
-overlay, `RequestExitToMenu` nav effect, SkillStep picker), §15 (DataStore persistence schema), and
-development_plan.md's Phase 9 section before writing the delegation prompt. This phase touches more
-surface than most (`GameStatus.GameOver` overlay + initials entry, a real DataStore-backed
-`HighScoreRepository`, `MenuScreen`'s real SkillStep picker reusing Chapter 4's drag-rotation
-gesture, and the `RequestExitToMenu` effect wired through `TempestNavHost`) — consider whether it's
-still one Haiku call or worth splitting (e.g. persistence layer separate from the UI/overlay work),
-the way Phase 11 is already planned to split by enemy. Also explicitly in scope for this phase: gate
-the `Tick` handler on `status == Playing` (or generalize Phase 8's `Warping`-only short-circuit to
-also cover `GameOver`) — flagged since Phase 6, reconfirmed live during Phase 8 (`frameCount` still
-climbing into the thousands well after death). Everything currently in `app/`, `spec.md`,
-`development_plan.md`, `delegation_plan.md`, `tutorial.html`, and this file is committed
-(`git log --oneline` for history) — `git status` should be clean.
+To resume this project in a fresh session: read this file, then spec.md §2 (verification table has
+the corrected 2-charge rule — 1st press/level clears the field, 2nd kills one random enemy, 3rd+ is
+a no-op, recharges to 2 on warp) and development_plan.md's Phase 10 section before writing the
+delegation prompt. Random-enemy selection needs a seeded/injected RNG per spec.md §17 so the
+"kill one random enemy" test is deterministic — don't let the delegate reach for `Random.Default`
+directly inside the reducer. `ZapperPressed` is a new `GameIntent`; `zapperCharges: Int` (0/1/2) is
+a new `GameState` field, reset to 2 alongside the rest of Phase 8's warp-completion per-level reset.
+HUD needs a charge-pip indicator (spec.md §8.6) — cheap, same debug-text-then-visual pattern every
+prior phase has used. Everything currently in `app/`, `spec.md`, `development_plan.md`,
+`delegation_plan.md`, `tutorial.html`, and this file is committed (`git log --oneline` for history)
+— `git status` should be clean.
