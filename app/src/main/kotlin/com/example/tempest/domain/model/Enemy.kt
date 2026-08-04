@@ -51,6 +51,19 @@ sealed interface Enemy {
         val pulseState: PulsarPulseState,
         val pulseTimer: Float,
     ) : Enemy
+
+    /** Slowly climbs, never changes lane, never flips toward the player -- "not dangerous itself
+     * at range" (spec.md §3). On reaching the rim OR being destroyed, splits into two enemies of
+     * `cargo`'s type at its own lane/depth -- the actual threat is what it releases, not the
+     * Tanker itself. Cargo skews toward the more dangerous Fuseball/Pulsar as difficultyTier rises. */
+    data class Tanker(
+        override val id: Long,
+        override val lane: Int,
+        override val depth: Float,
+        val cargo: TankerCargo,
+    ) : Enemy
 }
 
 enum class PulsarPulseState { Idle, Charging, Discharging }
+
+enum class TankerCargo { FLIPPERS, FUSEBALLS, PULSARS }

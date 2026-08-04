@@ -3,6 +3,7 @@ package com.example.tempest.domain.engine
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.PulsarPulseState
+import com.example.tempest.domain.model.TankerCargo
 import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
@@ -32,6 +33,9 @@ private const val PULSAR_CHARGE_SEC = 1f          // readable telegraph before d
 private const val PULSAR_DISCHARGE_SEC = 0.5f
 private const val PULSAR_SPAWN_INTERVAL_SEC = 5f
 private const val PULSAR_SCORE = 200
+private const val TANKER_SPEED = 0.15f            // depth/sec -- "slowly advances"
+private const val TANKER_SPAWN_INTERVAL_SEC = 6f
+private const val TANKER_SCORE = 100
 
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
@@ -58,6 +62,39 @@ object GameReducer {
         is Enemy.Spiker -> SPIKER_SCORE
         is Enemy.Fuseball -> FUSEBALL_SCORE
         is Enemy.Pulsar -> PULSAR_SCORE
+        is Enemy.Tanker -> TANKER_SCORE
+    }
+
+    /** Tanker's cargo weighting by difficulty tier (spec.md §3/§9.2): tier 0 is always FLIPPERS;
+     * higher tiers draw from a pool increasingly weighted toward FUSEBALLS/PULSARS. rollValue is
+     * caller-supplied (tick randomSeed + the new Tanker's id) so this stays a pure, deterministic
+     * function of its inputs -- no Random call in here. */
+    private fun cargoFor(tier: Int, rollValue: Int): TankerCargo {
+        if (tier <= 0) return TankerCargo.FLIPPERS
+        val pool = if (tier == 1) {
+            listOf(TankerCargo.FLIPPERS, TankerCargo.FLIPPERS, TankerCargo.FUSEBALLS, TankerCargo.PULSARS)
+        } else {
+            listOf(TankerCargo.FLIPPERS, TankerCargo.FUSEBALLS, TankerCargo.FUSEBALLS, TankerCargo.PULSARS, TankerCargo.PULSARS)
+        }
+        return pool[rollValue.mod(pool.size)]
+    }
+
+    /** A Tanker splits into two enemies of its cargo type at its own lane/depth, whether it was
+     * destroyed by a projectile or reached the rim un-shot (spec.md §3). Consumes 2 ids starting
+     * at `nextId`. */
+    private fun splitTankerCargo(tanker: Enemy.Tanker, nextId: Long): List<Enemy> {
+        val makeChild: (Long) -> Enemy = when (tanker.cargo) {
+            TankerCargo.FLIPPERS -> { id ->
+                Enemy.Flipper(id = id, lane = tanker.lane, depth = tanker.depth, flipCooldown = FLIP_COOLDOWN_SEC)
+            }
+            TankerCargo.FUSEBALLS -> { id ->
+                Enemy.Fuseball(id = id, lane = tanker.lane, depth = tanker.depth, jumpCooldown = FUSEBALL_JUMP_COOLDOWN_SEC)
+            }
+            TankerCargo.PULSARS -> { id ->
+                Enemy.Pulsar(id = id, lane = tanker.lane, depth = tanker.depth, pulseState = PulsarPulseState.Idle, pulseTimer = PULSAR_IDLE_SEC)
+            }
+        }
+        return listOf(makeChild(nextId), makeChild(nextId + 1))
     }
 
     fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> {
@@ -83,6 +120,8 @@ object GameReducer {
                     nextFuseballSpawnLane = 0,
                     pulsarSpawnTimerSec = 4f,
                     nextPulsarSpawnLane = 0,
+                    tankerSpawnTimerSec = 5f,
+                    nextTankerSpawnLane = 0,
                     fireCooldownSec = 0f,
                     nextProjectileId = 0L,
                     spikes = (0 until web.vertices.size).associateWith { 0f },
@@ -224,6 +263,8 @@ object GameReducer {
                                 nextFuseballSpawnLane = 0,
                                 pulsarSpawnTimerSec = 4f,
                                 nextPulsarSpawnLane = 0,
+                                tankerSpawnTimerSec = 5f,
+                                nextTankerSpawnLane = 0,
                                 fireCooldownSec = 0f,
                                 spikes = (0 until newWeb.vertices.size).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
@@ -245,15 +286,19 @@ object GameReducer {
                         .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
                         .filter { it.depth > 0f }
 
+                    // Shared id counter -- declared here (before movement) rather than down in the
+                    // spawn steps, because Tanker rim-splits (step 2b) need fresh ids too, and that
+                    // happens before spawning. Every later step still just reads/increments this
+                    // same variable exactly as before.
+                    var nextEnemyId = state.nextEnemyId
+
                     // 2. Move existing enemies: Flipper climbs toward rim (clamped at 1f), flips toward
                     //    player's lane once near the rim and off-cooldown; Spiker oscillates up/down its
                     //    lane, flipping direction at each end; Fuseball climbs steadily like Flipper but
-                    //    independently jumps to an adjacent lane on its own cooldown regardless of depth,
-                    //    direction chosen from (tick randomSeed + this enemy's id) so multiple Fuseballs
-                    //    don't all jump the same way; Pulsar never moves, just cycles
-                    //    Idle -> Charging -> Discharging -> Idle, damaging the player exactly once per
-                    //    discharge (at the Charging->Discharging edge, tracked via
-                    //    pulsarDischargeHitsThisTick below -- not every tick spent Discharging).
+                    //    independently jumps to an adjacent lane on its own cooldown regardless of depth;
+                    //    Pulsar never moves, just cycles Idle -> Charging -> Discharging -> Idle, damaging
+                    //    the player exactly once per discharge; Tanker climbs slowly, never changes lane
+                    //    (spec.md §3).
                     var pulsarDischargeHitsThisTick = 0
                     val movedEnemies = state.enemies.map { enemy ->
                         when (enemy) {
@@ -312,6 +357,23 @@ object GameReducer {
                                 }
                                 enemy.copy(pulseState = newState, pulseTimer = newTimer)
                             }
+                            is Enemy.Tanker -> {
+                                val newDepth = (enemy.depth + TANKER_SPEED * dtSec).coerceAtMost(1f)
+                                enemy.copy(depth = newDepth)
+                            }
+                        }
+                    }
+
+                    // 2b. Tanker reaching the rim splits into its cargo instead of capturing the player
+                    //     directly -- it's "not dangerous itself at range, dangerous for what it
+                    //     releases" (spec.md §3). Consumes 2 fresh ids per split.
+                    val enemiesAfterRimSplitMutable = mutableListOf<Enemy>()
+                    for (enemy in movedEnemies) {
+                        if (enemy is Enemy.Tanker && enemy.depth >= 1f) {
+                            enemiesAfterRimSplitMutable += splitTankerCargo(enemy, nextEnemyId)
+                            nextEnemyId += 2
+                        } else {
+                            enemiesAfterRimSplitMutable += enemy
                         }
                     }
 
@@ -322,7 +384,7 @@ object GameReducer {
                         (length + SPIKE_GROWTH_RATE * dtSec).coerceAtMost(1f)
                     }
                     val grownSpikes = passivelyGrownSpikes.toMutableMap()
-                    for (enemy in movedEnemies) {
+                    for (enemy in enemiesAfterRimSplitMutable) {
                         if (enemy is Enemy.Spiker) {
                             val current = grownSpikes[enemy.lane] ?: 0f
                             grownSpikes[enemy.lane] = maxOf(current, enemy.depth).coerceAtMost(1f)
@@ -342,8 +404,7 @@ object GameReducer {
 
                     // 5. Enemy spawn (timer-driven, cycles spawn lane deterministically)
                     var enemySpawnTimer = state.enemySpawnTimerSec - dtSec
-                    var enemiesAfterSpawn = movedEnemies
-                    var nextEnemyId = state.nextEnemyId
+                    var enemiesAfterSpawn: List<Enemy> = enemiesAfterRimSplitMutable
                     var nextSpawnLane = state.nextSpawnLane
                     var enemiesSpawnedThisLevel = state.enemiesSpawnedThisLevel
                     if (enemySpawnTimer <= 0f && laneCount > 0) {
@@ -397,12 +458,32 @@ object GameReducer {
                         enemiesSpawnedThisLevel += 1
                     }
 
-                    // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed,
-                    //    +score (type-dependent, see scoreFor()). Each projectile can only destroy one enemy
-                    //    (track consumed projectile ids).
+                    // 5e. Tanker spawn -- independent timer, cargo chosen by difficulty tier.
+                    var tankerSpawnTimer = state.tankerSpawnTimerSec - dtSec
+                    var nextTankerSpawnLane = state.nextTankerSpawnLane
+                    if (tankerSpawnTimer <= 0f && laneCount > 0) {
+                        val tier = LevelFactory.difficultyTierFor(state.level)
+                        val cargo = cargoFor(tier, intent.randomSeed + nextEnemyId.toInt())
+                        enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Tanker(
+                            id = nextEnemyId, lane = nextTankerSpawnLane, depth = 0f, cargo = cargo,
+                        )
+                        nextEnemyId += 1
+                        nextTankerSpawnLane = (nextTankerSpawnLane + 1).mod(laneCount)
+                        tankerSpawnTimer = TANKER_SPAWN_INTERVAL_SEC
+                        enemiesSpawnedThisLevel += 1
+                    }
+
+                    // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both
+                    //    removed, +score (type-dependent, see scoreFor()). Each projectile can only
+                    //    destroy one enemy (track consumed projectile ids). A destroyed Tanker splits
+                    //    into 2 cargo enemies instead of just vanishing (spec.md §3) -- this is why this
+                    //    step is a plain loop instead of a `.filter { }`: filter can only remove
+                    //    elements, and a Tanker's destruction needs to remove it and add two others.
+                    //    Every other enemy type behaves exactly as before.
                     val destroyedProjectileIds = mutableSetOf<Long>()
                     var scoreGain = 0
-                    val survivingEnemies = enemiesAfterSpawn.filter { enemy ->
+                    val survivingEnemies = mutableListOf<Enemy>()
+                    for (enemy in enemiesAfterSpawn) {
                         val hit = projectilesAfterSpawn.firstOrNull { p ->
                             p.id !in destroyedProjectileIds && p.lane == enemy.lane &&
                                 kotlin.math.abs(p.depth - enemy.depth) < COLLISION_TOLERANCE
@@ -410,9 +491,13 @@ object GameReducer {
                         if (hit != null) {
                             destroyedProjectileIds += hit.id
                             scoreGain += scoreFor(enemy)
-                            false  // enemy destroyed, don't keep it
+                            if (enemy is Enemy.Tanker) {
+                                survivingEnemies += splitTankerCargo(enemy, nextEnemyId)
+                                nextEnemyId += 2
+                            }
+                            // enemy itself is not re-added -- it was destroyed
                         } else {
-                            true
+                            survivingEnemies += enemy
                         }
                     }
                     val survivingProjectiles = projectilesAfterSpawn.filter { it.id !in destroyedProjectileIds }
@@ -437,9 +522,10 @@ object GameReducer {
 
                     // 8. Capture: Flipper captures on an exact-lane rim contact; Fuseball is "unsafe to
                     //    be near even off your exact lane" (spec.md §3), so its capture radius is wider
-                    //    -- rim contact within 1 lane, not just an exact match; Spiker never captures;
-                    //    Pulsar's discharge damage was already tallied above (pulsarDischargeHitsThisTick)
-                    //    and is folded into `lives` here, but Pulsar itself is never removed by it.
+                    //    -- rim contact within 1 lane, not just an exact match; Spiker and Tanker never
+                    //    capture directly; Pulsar's discharge damage was already tallied above
+                    //    (pulsarDischargeHitsThisTick) and is folded into `lives` here, but Pulsar
+                    //    itself is never removed by it.
                     var lives = state.lives - pulsarDischargeHitsThisTick
                     val enemiesAfterCapture = survivingEnemies.filter { enemy ->
                         val captured = when (enemy) {
@@ -448,6 +534,7 @@ object GameReducer {
                             is Enemy.Fuseball -> enemy.depth >= 1f &&
                                 laneDistance(enemy.lane, state.playerLane, laneCount, state.web.closed) <= 1
                             is Enemy.Pulsar -> false
+                            is Enemy.Tanker -> false
                         }
                         if (captured) lives -= 1
                         !captured
@@ -496,6 +583,8 @@ object GameReducer {
                         nextFuseballSpawnLane = nextFuseballSpawnLane,
                         pulsarSpawnTimerSec = pulsarSpawnTimer,
                         nextPulsarSpawnLane = nextPulsarSpawnLane,
+                        tankerSpawnTimerSec = tankerSpawnTimer,
+                        nextTankerSpawnLane = nextTankerSpawnLane,
                         score = finalScore,
                         lives = finalLives,
                         status = finalStatus,

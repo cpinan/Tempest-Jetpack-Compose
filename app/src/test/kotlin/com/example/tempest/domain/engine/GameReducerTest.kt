@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import com.example.tempest.domain.model.Enemy
 import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.PulsarPulseState
+import com.example.tempest.domain.model.TankerCargo
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
@@ -1570,5 +1571,228 @@ class GameReducerTest {
         assertEquals(3, result.nextPulsarSpawnLane)
         assertEquals(31L, result.nextEnemyId)
         assertEquals(1, result.enemiesSpawnedThisLevel)
+    }
+
+    // === Phase 11 Tanker Tests ===
+
+    @Test
+    fun `A Tanker's depth increases by exactly TANKER_SPEED times dt and it never changes lane`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val tankerSpeed = 0.15f
+        val dtSec = 0.016666667f
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.3f, cargo = TankerCargo.FLIPPERS)),
+        )
+        val frameTimeNanos = 1_000_000_000L + (dtSec * 1_000_000_000).toLong()
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        val tanker = result.enemies[0] as Enemy.Tanker
+        assertEquals(0.3f + tankerSpeed * dtSec, tanker.depth, 0.001f)
+        assertEquals(7, tanker.lane)
+    }
+
+    @Test
+    fun `A Tanker reaching the rim is removed and replaced by exactly 2 new enemies of its cargo type`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.99f, cargo = TankerCargo.FLIPPERS)),
+            nextEnemyId = 50L,
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L  // 0.5s, clamped to 0.1s -- enough to cross 1f
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(2, result.enemies.size)
+        assertTrue(result.enemies.all { it is Enemy.Flipper })
+        assertTrue(result.enemies.all { it.lane == 7 })
+        assertEquals(setOf(50L, 51L), result.enemies.map { it.id }.toSet())
+        assertEquals(52L, result.nextEnemyId)
+    }
+
+    @Test
+    fun `A Tanker cargo of FUSEBALLS splits into 2 Enemy Fuseball instances at the rim`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 2, depth = 0.99f, cargo = TankerCargo.FUSEBALLS)),
+            nextEnemyId = 10L,
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(2, result.enemies.size)
+        assertTrue(result.enemies.all { it is Enemy.Fuseball })
+    }
+
+    @Test
+    fun `A Tanker cargo of PULSARS splits into 2 Enemy Pulsar instances starting Idle at the rim`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 2, depth = 0.99f, cargo = TankerCargo.PULSARS)),
+            nextEnemyId = 10L,
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(2, result.enemies.size)
+        assertTrue(result.enemies.all { it is Enemy.Pulsar && it.pulseState == PulsarPulseState.Idle })
+    }
+
+    @Test
+    fun `A Tanker rim-split does NOT cost the player a life when the player is on a different lane`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 9,  // different lane -- isolates the split itself from the capture check below
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.99f, cargo = TankerCargo.FLIPPERS)),
+            lives = 3,
+            nextEnemyId = 10L,
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        assertEquals(3, result.lives)  // the split itself never costs a life
+        assertEquals(2, result.enemies.size)
+        assertTrue(result.enemies.all { it is Enemy.Flipper })
+    }
+
+    @Test
+    fun `A Tanker rim-split ON the player's exact lane immediately exposes both new Flippers to capture the same tick`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 7,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 7, depth = 0.99f, cargo = TankerCargo.FLIPPERS)),
+            lives = 3,
+            nextEnemyId = 10L,
+        )
+        val frameTimeNanos = 1_000_000_000L + 500_000_000L
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        // Split children spawn at the Tanker's own depth (now clamped to 1f, the rim) on its lane.
+        // Landing there on the player's exact lane means both independently satisfy the ordinary
+        // Flipper capture check in the very same tick -- a real, intended consequence of letting a
+        // Tanker reach the rim un-shot on your own lane, not a bug. Both are captured and removed.
+        assertEquals(0, result.enemies.size)
+        assertEquals(1, result.lives)  // 3 - 2 (one per captured Flipper)
+    }
+
+    @Test
+    fun `Destroying a Tanker via collision awards 100 points AND splits it into 2 cargo enemies`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Tanker(id = 1, lane = 3, depth = 0.5f, cargo = TankerCargo.FLIPPERS)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+            score = 100,
+            nextEnemyId = 20L,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(200, result.score)  // 100 + TANKER_SCORE(100)
+        assertEquals(0, result.projectiles.size)
+        assertEquals(2, result.enemies.size)
+        assertTrue(result.enemies.all { it is Enemy.Flipper && it.lane == 3 })
+        assertEquals(22L, result.nextEnemyId)  // consumed 2 ids for the split
+    }
+
+    @Test
+    fun `cargoFor at difficulty tier 0 always returns FLIPPERS regardless of randomSeed`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 1,  // tier 0
+            lastFrameTimeNanos = 1_000_000_000L,
+            tankerSpawnTimerSec = 0.01f,
+            nextEnemyId = 5L,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 999))
+
+        val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
+        assertEquals(TankerCargo.FLIPPERS, tanker.cargo)
+    }
+
+    @Test
+    fun `cargoFor at difficulty tier 1 picks deterministically from the 4-slot weighted pool via (randomSeed plus id) mod 4`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 17,  // tier 1: (17-1)/16 = 1
+            lastFrameTimeNanos = 1_000_000_000L,
+            tankerSpawnTimerSec = 0.01f,
+            nextEnemyId = 0L,
+        )
+        // pool = [FLIPPERS, FLIPPERS, FUSEBALLS, PULSARS]; rollValue = randomSeed(2) + id(0) = 2 -> FUSEBALLS
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 2))
+
+        val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
+        assertEquals(TankerCargo.FUSEBALLS, tanker.cargo)
+    }
+
+    @Test
+    fun `cargoFor at difficulty tier 2 or higher picks from the 5-slot weighted pool`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 33,  // tier 2: (33-1)/16 = 2
+            lastFrameTimeNanos = 1_000_000_000L,
+            tankerSpawnTimerSec = 0.01f,
+            nextEnemyId = 0L,
+        )
+        // pool = [FLIPPERS, FUSEBALLS, FUSEBALLS, PULSARS, PULSARS]; rollValue = 3 + 0 = 3 -> PULSARS
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 3))
+
+        val tanker = result.enemies.first { it is Enemy.Tanker } as Enemy.Tanker
+        assertEquals(TankerCargo.PULSARS, tanker.cargo)
+    }
+
+    @Test
+    fun `A Tanker spawns after tankerSpawnTimerSec counts down to zero, on its own independent timer`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 1,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            spikerSpawnTimerSec = 5f,
+            fuseballSpawnTimerSec = 5f,
+            pulsarSpawnTimerSec = 5f,
+            tankerSpawnTimerSec = 0.01f,
+            nextEnemyId = 40L,
+            nextTankerSpawnLane = 6,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 0,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.size)
+        val tanker = result.enemies[0] as Enemy.Tanker
+        assertEquals(40L, tanker.id)
+        assertEquals(6, tanker.lane)
+        assertEquals(0f, tanker.depth)
+        assertEquals(7, result.nextTankerSpawnLane)
+        assertEquals(41L, result.nextEnemyId)
+        assertEquals(1, result.enemiesSpawnedThisLevel)
+    }
+
+    @Test
+    fun `StartGame resets all four sub-phase spawn timers and lanes, including Tanker's`() {
+        val initial = GameState(
+            tankerSpawnTimerSec = 0f,
+            nextTankerSpawnLane = 9,
+        )
+        val (result, _) = GameReducer.reduce(initial, GameIntent.StartGame(startLevel = 1))
+
+        assertEquals(5f, result.tankerSpawnTimerSec, 0.001f)
+        assertEquals(0, result.nextTankerSpawnLane)
     }
 }

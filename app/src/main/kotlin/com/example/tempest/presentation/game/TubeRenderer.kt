@@ -142,6 +142,7 @@ fun TubeRenderer(
                         PulsarPulseState.Charging -> TempestColors.Amber
                         PulsarPulseState.Discharging -> TempestColors.Cyan
                     }
+                    is Enemy.Tanker -> TempestColors.InkFaint
                 }
                 drawCircle(
                     color = color,
