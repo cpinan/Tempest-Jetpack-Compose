@@ -34,8 +34,8 @@ private fun fadeThroughBlackOut(): ExitTransition = fadeOut(animationSpec = twee
 
 /**
  * Sole owner of NavController (spec.md §8.2) — no composable below this one ever receives a
- * NavController reference. Screens expose event callbacks (onStartGame, onSplashDone); this host
- * is the only place that calls navigate()/popBackStack().
+ * NavController reference. Screens expose event callbacks (onStartGame, onSplashDone,
+ * onExitToMenu); this host is the only place that calls navigate()/popBackStack().
  */
 @Composable
 fun TempestNavHost(navController: NavHostController = rememberNavController()) {
@@ -69,7 +69,15 @@ fun TempestNavHost(navController: NavHostController = rememberNavController()) {
             popExitTransition = { fadeThroughBlackOut() },
         ) { backStackEntry ->
             val route: Route.Game = backStackEntry.toRoute()
-            GameScreen(startLevel = route.startLevel)
+            GameScreen(
+                startLevel = route.startLevel,
+                onExitToMenu = {
+                    navController.navigate(Route.Menu) {
+                        popUpTo(Route.Menu) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+            )
         }
     }
 }

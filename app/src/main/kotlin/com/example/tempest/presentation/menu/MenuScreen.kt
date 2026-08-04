@@ -1,31 +1,74 @@
 package com.example.tempest.presentation.menu
 
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.tempest.data.datastore.HighScoreDataStoreImpl
 import com.example.tempest.presentation.uikit.TempestColors
 import com.example.tempest.presentation.uikit.VectorButton
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+private const val DEGREES_PER_LEVEL_STEP = 15f
+private const val MIN_SKILLSTEP_LEVEL = 1
+private const val MAX_SKILLSTEP_LEVEL = 99
 
 /**
- * Placeholder content only — the real SkillStep starting-level picker (reusing the in-game
- * drag-rotation gesture, spec.md §8.6) lands in Phase 9 alongside high-score persistence. For now
- * Start always launches at level 1, which is enough to prove Menu -> Game navigation (Phase 2's
- * actual scope) end to end.
+ * SkillStep starting-level picker (spec.md §2/§8.6): reuses the same drag-rotation gesture as
+ * in-game lane movement (Chapter 4), but steps a plain Int up/down instead of snapping to a
+ * WebShape's lanes -- no lane count or wraparound here, just a clamped 1..99 range.
  */
 @Composable
 fun MenuScreen(onStartGame: (startLevel: Int) -> Unit) {
+    val context = LocalContext.current
+    val repository = remember { HighScoreDataStoreImpl(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+
+    val highScore by repository.highScore.collectAsState(initial = 0)
+
+    var selectedLevel by remember { mutableStateOf(MIN_SKILLSTEP_LEVEL) }
+    LaunchedEffect(Unit) {
+        selectedLevel = repository.lastSkillStepLevel.first()
+    }
+    var dragAccumulatorDeg by remember { mutableStateOf(0f) }
+
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    dragAccumulatorDeg += -dragAmount.x * 0.5f
+                    while (dragAccumulatorDeg >= DEGREES_PER_LEVEL_STEP) {
+                        dragAccumulatorDeg -= DEGREES_PER_LEVEL_STEP
+                        selectedLevel = (selectedLevel + 1).coerceAtMost(MAX_SKILLSTEP_LEVEL)
+                    }
+                    while (dragAccumulatorDeg <= -DEGREES_PER_LEVEL_STEP) {
+                        dragAccumulatorDeg += DEGREES_PER_LEVEL_STEP
+                        selectedLevel = (selectedLevel - 1).coerceAtLeast(MIN_SKILLSTEP_LEVEL)
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -43,7 +86,7 @@ fun MenuScreen(onStartGame: (startLevel: Int) -> Unit) {
                 ),
             )
             BasicText(
-                text = "HIGH SCORE: —", // wired to DataStore in Phase 9
+                text = "HIGH SCORE: $highScore",
                 style = TextStyle(
                     color = TempestColors.InkDim,
                     fontFamily = FontFamily.Monospace,
@@ -51,7 +94,30 @@ fun MenuScreen(onStartGame: (startLevel: Int) -> Unit) {
                     letterSpacing = 2.sp,
                 ),
             )
-            VectorButton(text = "START", onClick = { onStartGame(1) })
+            BasicText(
+                text = "SKILLSTEP LEVEL: $selectedLevel",
+                style = TextStyle(
+                    color = TempestColors.Ink,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    letterSpacing = 2.sp,
+                ),
+            )
+            BasicText(
+                text = "(drag anywhere to change)",
+                style = TextStyle(
+                    color = TempestColors.InkFaint,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                ),
+            )
+            VectorButton(
+                text = "START",
+                onClick = {
+                    scope.launch { repository.saveLastSkillStepLevel(selectedLevel) }
+                    onStartGame(selectedLevel)
+                },
+            )
         }
     }
 }

@@ -6,30 +6,56 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.tempest.presentation.uikit.TempestColors
+import com.example.tempest.presentation.uikit.VectorButton
+import com.example.tempest.presentation.uikit.VectorPanel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 @Composable
 fun GameScreen(
     startLevel: Int,
-    viewModel: GameViewModel = viewModel(),
+    onExitToMenu: () -> Unit,
+    viewModel: GameViewModel = viewModel(factory = GameViewModel.factory(LocalContext.current)),
 ) {
     val state by viewModel.state.collectAsState()
 
     LaunchedEffect(startLevel) {
-        viewModel.onIntent(GameIntent.StartGame(startLevel))
+        val highScoreAtStart = viewModel.highScoreRepository.highScore.first()
+        viewModel.onIntent(GameIntent.StartGame(startLevel, highScoreAtStart = highScoreAtStart))
+    }
+
+    // Effect collection: SaveHighScore persists via the repository, RequestExitToMenu hands off
+    // to the nav host's callback -- GameScreen never touches NavController directly (spec.md §8.2).
+    LaunchedEffect(Unit) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                is GameEffect.SaveHighScore -> viewModel.highScoreRepository.submitHighScore(effect.score, effect.initials)
+                GameEffect.RequestExitToMenu -> onExitToMenu()
+            }
+        }
     }
 
     // Game loop: one Tick per Compose frame, synced to the display's frame clock (spec.md §11) —
@@ -79,6 +105,7 @@ fun GameScreen(
             Text("score: ${state.score}")
             Text("lives: ${state.lives}")
             Text("spikes: ${state.spikes.values.count { it > 0f }}")
+            Text("isNewHighScore: ${state.isNewHighScore}")
             Button(onClick = { viewModel.onIntent(GameIntent.StartGame(startLevel)) }) {
                 Text("Start")
             }
@@ -106,6 +133,79 @@ fun GameScreen(
             contentAlignment = Alignment.Center,
         ) {
             Text("FIRE")
+        }
+
+        // Game Over overlay — deliberately the LAST child in this Box so it wins hit-testing
+        // over the Fire button / drag-detecting Box beneath it (a real Compose gotcha: a later
+        // sibling with its own pointer input, like VectorButton's .clickable, wins hit-testing
+        // over an earlier one at the same screen position). Initials entry only if isNewHighScore
+        // (spec.md §8.6) -- once SubmitInitials fires, the reducer flips isNewHighScore back to
+        // false and this recomposes straight to the MENU button, no extra local "submitted" flag
+        // needed.
+        if (state.status == GameStatus.GameOver) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                VectorPanel {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        BasicText(
+                            text = "GAME OVER",
+                            style = TextStyle(
+                                color = TempestColors.Magenta,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp,
+                                letterSpacing = 4.sp,
+                            ),
+                        )
+                        BasicText(
+                            text = "SCORE: ${state.score}",
+                            style = TextStyle(
+                                color = TempestColors.Ink,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 16.sp,
+                            ),
+                        )
+                        if (state.isNewHighScore) {
+                            BasicText(
+                                text = "NEW HIGH SCORE!",
+                                style = TextStyle(
+                                    color = TempestColors.Amber,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                ),
+                            )
+                            var initials by remember { mutableStateOf("") }
+                            BasicTextField(
+                                value = initials,
+                                onValueChange = { if (it.length <= 3) initials = it.uppercase() },
+                                textStyle = TextStyle(
+                                    color = TempestColors.Cyan,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 20.sp,
+                                    letterSpacing = 8.sp,
+                                ),
+                            )
+                            VectorButton(
+                                text = "SUBMIT",
+                                onClick = {
+                                    if (initials.length == 3) {
+                                        viewModel.onIntent(GameIntent.SubmitInitials(initials))
+                                    }
+                                },
+                            )
+                        } else {
+                            VectorButton(
+                                text = "MENU",
+                                onClick = { viewModel.onIntent(GameIntent.ExitToMenu) },
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -45,6 +45,9 @@ android {
         // exact disable as the workaround. Revisit if/when the AGP/Compose BOM upgrades past the
         // broken detector version.
         disable += "MultipleAwaitPointerEventScopes"
+        // MutableCollectionMutableStateDetector crashes (NoClassDefFoundError) in Phase 9b's
+        // GameScreen.kt when analyzing mutableStateOf() usage. Same category of lint tool bug.
+        disable += "MutableCollectionMutableState"
     }
 
     sourceSets {
