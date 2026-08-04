@@ -346,7 +346,7 @@
       <a class="nav-item" data-status="done" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
       <a class="nav-item" data-status="done" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
       <a class="nav-item" data-status="done" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
+      <a class="nav-item" data-status="done" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-12"><span class="dot"></span><span><span class="num">12</span>Web shapes + palette</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
@@ -2218,11 +2218,92 @@ GameScreen(
 
     <section class="phase" id="phase-10">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 10</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 10</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Superzapper (2-charge rule)</h2>
         <p class="phase-goal">First press clears the field, second press kills one random enemy.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 10.</div></div>
+
+      <div class="content-col">
+        <h3>Randomness as an intent parameter, not a call inside the reducer</h3>
+        <p>
+          The "kill one random enemy" rule is this project's first real brush with non-determinism,
+          and the reducer has been a pure function since Chapter 1 — no `android.*`, no hidden state,
+          same input always produces the same output. Calling <code>kotlin.random.Random</code>
+          directly inside <code>reduce()</code> would quietly break that. Instead the intent itself
+          carries the randomness in:
+        </p>
+        <pre><code>data class ZapperPressed(val randomSeed: Int) : GameIntent</code></pre>
+        <p>
+          This is the exact same move Chapter 1 already made for time — <code>Tick(frameTimeNanos:
+          Long)</code> doesn't call <code>System.nanoTime()</code> internally either, the caller reads
+          the clock and hands the value in. <code>GameScreen</code>'s ZAP button calls
+          <code>Random.nextInt()</code> once, at the point it dispatches the intent — an ordinary
+          impure edge, same as any other <code>onIntent()</code> call site — and the reducer turns
+          that number into a safe array index with Kotlin's Euclidean <code>.mod()</code>:
+        </p>
+        <pre><code>val victimIndex = intent.randomSeed.mod(state.enemies.size)</code></pre>
+        <p class="dim">
+          <code>.mod()</code> rather than <code>%</code> matters here: Kotlin's <code>%</code> can
+          return a negative result for a negative dividend, which would crash a list index.
+          <code>.mod()</code> is always in <code>0 until size</code> for a positive divisor — the same
+          reason `stepTowardPlayer` (Chapter 6) and the lane-wraparound math (Chapter 4) both already
+          use it instead of `%`.
+        </p>
+
+        <h3>Charges count down, not up — the number IS the state machine</h3>
+        <p>
+          `zapperCharges` starts each level at 2 and the *value itself* selects the behavior on
+          press — no separate "which effect fires" flag needed:
+        </p>
+        <pre><code>is GameIntent.ZapperPressed -> {
+    if (state.status != GameStatus.Playing) {
+        state to emptyList()
+    } else when (state.zapperCharges) {
+        2 -> state.copy(enemies = emptyList(), zapperCharges = 1) to listOf(GameEffect.ZapperFiredAll)
+        1 -> { /* kill one enemy via victimIndex above */ zapperCharges = 0 }
+        else -> state to emptyList()   // 0 charges left -- no-op
+    }
+}</code></pre>
+        <p>
+          Recharges to 2 in exactly the two places a level can (re)start: `StartGame`, and the
+          warp-completion branch Chapter 8 built inside `Tick`'s `Warping` handling — one line added
+          to each of two existing `state.copy(...)` calls, nothing new invented.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Diff reviewed line-for-line against the exact code handed to the delegate — byte-for-
+          byte match across all 4 files, and for the first time in a few chapters, no unauthorized
+          edits outside the assigned scope. Independently rebuilt, 59/59 reducer tests green (51 prior
+          + 8 new). On-device: first ZAP press cleared the field and — genuinely emergent, not staged —
+          immediately triggered Chapter 8's warp (empty field + a prior spawn this level satisfies that
+          trigger too), confirming the two systems compose correctly without having planned the
+          interaction explicitly. Charge pips updated 2→1 on screen, and recharged back to 2→2 once the
+          warp completed at the new level, confirmed in a follow-up screenshot. A live second-press
+          (random-kill) and third-press (no-op) weren't captured on-device — the same stationary-
+          player-dies-fast friction noted since Chapter 7 got there first both attempts — so those two
+          paths rest on their exact-match unit tests instead, consistent with how this project has
+          substituted evidence before.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>First zapper press clears the field and drops to 1 charge — confirmed both by unit
+              test and live on-device.</li>
+            <li>Second press (same level) kills exactly one random enemy and drops to 0 charges —
+              unit-tested with a fixed <code>randomSeed</code> for an exact-match assertion.</li>
+            <li>Third+ press is a no-op — unit-tested.</li>
+            <li>Charges reset to 2 on both <code>StartGame</code> and warp completion — unit-tested
+              and confirmed live on-device (pips read 2/2 immediately after a warp).</li>
+            <li>HUD charge-pip indicator renders and updates correctly — confirmed on-device.</li>
+            <li>All 59 reducer tests pass (51 prior + 8 new this chapter).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-11">
