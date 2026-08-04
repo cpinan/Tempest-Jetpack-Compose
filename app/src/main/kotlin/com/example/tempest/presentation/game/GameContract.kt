@@ -29,6 +29,7 @@ data class GameState(
     val enemySpawnTimerSec: Float = 1f,
     val nextEnemyId: Long = 0L,
     val nextSpawnLane: Int = 0,
+    val spikes: Map<Int, Float> = emptyMap(),  // laneIndex -> length 0f..1f, grown from center
 )
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }

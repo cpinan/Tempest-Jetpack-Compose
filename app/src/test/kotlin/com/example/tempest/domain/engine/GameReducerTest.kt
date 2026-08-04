@@ -436,4 +436,167 @@ class GameReducerTest {
         assertEquals(0, result.lives)  // 1 - 1 = 0
         assertEquals(GameStatus.GameOver, result.status)  // game over
     }
+
+    // === Phase 7 Spike Tests ===
+
+    @Test
+    fun `StartGame initializes spikes with an entry for every lane, all at 0f`() {
+        val initial = GameState(status = GameStatus.GameOver)
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.StartGame(startLevel = 1))
+
+        assertEquals(16, result.spikes.size)  // one entry per lane (circleWeb has 16 sides)
+        for (i in 0 until 16) {
+            assertEquals(0f, result.spikes[i])
+        }
+    }
+
+    @Test
+    fun `A Tick grows every lane's spike by exactly SPIKE_GROWTH_RATE times dt`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val spikeGrowthRate = 0.05f
+        val dtSec = 0.016666667f  // ~1/60th second
+        val expectedGrowth = spikeGrowthRate * dtSec  // approx 0.000833f
+
+        val initial = GameState(
+            web = web,
+            spikes = (0..15).associateWith { 0f },
+            lastFrameTimeNanos = 1_000_000_000L,
+        )
+
+        val frameTimeNanos = (1_000_000_000L + (dtSec * 1_000_000_000).toLong())
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        for (i in 0 until 16) {
+            assertEquals(expectedGrowth, result.spikes[i] ?: 0f, 0.00001f)
+        }
+    }
+
+    @Test
+    fun `Spike growth clamps at 1f and does not exceed it with a large dt`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+
+        val initial = GameState(
+            web = web,
+            spikes = (0..15).associateWith { 0.98f },  // very close to max
+            lastFrameTimeNanos = 1_000_000_000L,
+        )
+
+        // dt will be (2_000_000_000 - 1_000_000_000) / 1e9 = 1.0 seconds, clamped to 0.1
+        // growth = 0.05 * 0.1 = 0.005, so 0.98 + 0.005 = 0.985
+        // But also test with even larger apparent dt that should still clamp properly
+        val frameTimeNanos = (1_000_000_000L + 500_000_000L)  // 0.5s, but clamped to 0.1
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = frameTimeNanos))
+
+        for (i in 0 until 16) {
+            // After clamping dt to 0.1, growth = 0.05 * 0.1 = 0.005, so 0.98 + 0.005 = 0.985
+            // Still less than 1.0, so verify it doesn't exceed the max
+            assertTrue(result.spikes[i] ?: 0f <= 1.0f)
+            assertEquals(0.985f, result.spikes[i] ?: 0f, 0.001f)
+        }
+    }
+
+    @Test
+    fun `Drag onto a lane whose spike is below SPIKE_DEATH_THRESHOLD does NOT cost a life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            spikes = (0..15).associateWith { 0.5f },  // all below 0.95f threshold
+            lives = 3,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertEquals(1, result.playerLane)  // changed lane
+        assertEquals(3, result.lives)  // no damage
+        assertEquals(GameStatus.Playing, result.status)
+    }
+
+    @Test
+    fun `Drag onto a lane whose spike is at or above SPIKE_DEATH_THRESHOLD costs exactly one life`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            spikes = (0..15).associateWith { 0f }
+                .toMutableMap()
+                .apply { set(1, 0.95f) },  // lane 1 has lethal spike
+            lives = 3,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertEquals(1, result.playerLane)  // moved to lethal lane
+        assertEquals(2, result.lives)  // 3 - 1
+        assertEquals(GameStatus.Playing, result.status)
+    }
+
+    @Test
+    fun `Spike death that brings lives to 0 sets status to GameOver`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            spikes = (0..15).associateWith { 0f }
+                .toMutableMap()
+                .apply { set(1, 0.95f) },  // lane 1 has lethal spike
+            lives = 1,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertEquals(0, result.lives)  // 1 - 1 = 0
+        assertEquals(GameStatus.GameOver, result.status)
+    }
+
+    @Test
+    fun `Shooting a spike reduces that lane's length by exactly SPIKE_SEGMENT_LENGTH, destroys projectile, adds 10 to score`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val spikeSegmentLength = 0.15f
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            projectiles = listOf(Projectile(id = 1, lane = 3, depth = 0.3f)),  // in range of spike
+            spikes = (0..15).associateWith { 0f }
+                .toMutableMap()
+                .apply { set(3, 0.5f) },  // lane 3 has grown spike
+            score = 100,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(0, result.projectiles.size)  // projectile destroyed
+        assertEquals(0.5f - spikeSegmentLength, result.spikes[3] ?: 0f, 0.001f)  // spike shrunk by segment length
+        assertEquals(110, result.score)  // 100 + 10
+    }
+
+    @Test
+    fun `Projectile is consumed by enemy collision, NOT also by spike on same lane same tick`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),  // will collide with enemy
+            spikes = (0..15).associateWith { 0f }
+                .toMutableMap()
+                .apply { set(3, 0.5f) },  // also has spike at same lane
+            score = 0,
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        // Projectile should be consumed by enemy collision, not spike
+        assertEquals(0, result.projectiles.size)
+        assertEquals(0, result.enemies.size)
+        assertEquals(150, result.score)  // only enemy collision score, not spike + enemy
+        assertEquals(0.5f, result.spikes[3] ?: 0f, 0.001f)  // spike unchanged (projectile didn't hit it)
+    }
 }

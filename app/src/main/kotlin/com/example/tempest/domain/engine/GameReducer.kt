@@ -13,6 +13,10 @@ private const val FLIP_COOLDOWN_SEC = 0.6f
 private const val SPAWN_INTERVAL_SEC = 2.0f
 private const val COLLISION_TOLERANCE = 0.08f
 private const val FLIPPER_SCORE = 150
+private const val SPIKE_DEATH_THRESHOLD = 0.95f
+private const val SPIKE_GROWTH_RATE = 0.05f      // depth/sec -> ~20s to fully grow
+private const val SPIKE_SEGMENT_LENGTH = 0.15f   // shrink per shot
+private const val SPIKE_SHOOT_SCORE = 10
 
 object GameReducer {
     private fun stepTowardPlayer(currentLane: Int, playerLane: Int, laneCount: Int): Int {
@@ -39,6 +43,7 @@ object GameReducer {
                     nextSpawnLane = 0,
                     fireCooldownSec = 0f,
                     nextProjectileId = 0L,
+                    spikes = (0 until web.vertices.size).associateWith { 0f },
                 ) to emptyList()
             }
 
@@ -61,7 +66,18 @@ object GameReducer {
                         lane = if (state.web.closed) (lane - 1).mod(laneCount) else lane - 1
                     }
 
-                    state.copy(playerLane = lane, dragAccumulatorDeg = accumulator) to emptyList()
+                    // Check for spike hazard on lane transition
+                    var lives = state.lives
+                    var status = state.status
+                    if (lane != state.playerLane) {
+                        val spikeLength = state.spikes[lane] ?: 0f
+                        if (spikeLength >= SPIKE_DEATH_THRESHOLD) {
+                            lives = (lives - 1).coerceAtLeast(0)
+                            if (lives <= 0) status = GameStatus.GameOver
+                        }
+                    }
+
+                    state.copy(playerLane = lane, dragAccumulatorDeg = accumulator, lives = lives, status = status) to emptyList()
                 }
             }
 
@@ -105,7 +121,12 @@ object GameReducer {
                     }
                 }
 
-                // 3. Fire-rate-limited projectile spawn
+                // 3. Spike growth: every lane's spike grows independently
+                val grownSpikes = state.spikes.mapValues { (_, length) ->
+                    (length + SPIKE_GROWTH_RATE * dtSec).coerceAtMost(1f)
+                }
+
+                // 4. Fire-rate-limited projectile spawn
                 val fireRateSec = 0.15f  // ~6.7 shots/sec while held
                 var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
                 var projectilesAfterSpawn = movedProjectiles
@@ -116,7 +137,7 @@ object GameReducer {
                     cooldown = fireRateSec
                 }
 
-                // 4. Enemy spawn (timer-driven, cycles spawn lane deterministically)
+                // 5. Enemy spawn (timer-driven, cycles spawn lane deterministically)
                 var enemySpawnTimer = state.enemySpawnTimerSec - dtSec
                 var enemiesAfterSpawn = movedEnemies
                 var nextEnemyId = state.nextEnemyId
@@ -130,7 +151,7 @@ object GameReducer {
                     enemySpawnTimer = SPAWN_INTERVAL_SEC
                 }
 
-                // 5. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed, +score.
+                // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both removed, +score.
                 //    Each projectile can only destroy one enemy (track consumed projectile ids).
                 val destroyedProjectileIds = mutableSetOf<Long>()
                 var scoreGain = 0
@@ -149,7 +170,23 @@ object GameReducer {
                 }
                 val survivingProjectiles = projectilesAfterSpawn.filter { it.id !in destroyedProjectileIds }
 
-                // 6. Capture: any surviving enemy at the rim (depth >= 1f) on the player's exact lane costs a life
+                // 7. Spike-shooting: projectiles that survived enemy collision can hit spikes
+                //    A projectile whose depth <= spikeLength on a lane with spikeLength > 0 destroys the projectile
+                //    and damages the spike
+                val destroyedBySpikeIds = mutableSetOf<Long>()
+                var spikeScoreGain = 0
+                val spikesAfterShooting = grownSpikes.toMutableMap()
+                for (projectile in survivingProjectiles) {
+                    val spikeLength = spikesAfterShooting[projectile.lane] ?: 0f
+                    if (spikeLength > 0f && projectile.depth <= spikeLength) {
+                        spikesAfterShooting[projectile.lane] = (spikeLength - SPIKE_SEGMENT_LENGTH).coerceAtLeast(0f)
+                        spikeScoreGain += SPIKE_SHOOT_SCORE
+                        destroyedBySpikeIds += projectile.id
+                    }
+                }
+                val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }
+
+                // 8. Capture: any surviving enemy at the rim (depth >= 1f) on the player's exact lane costs a life
                 var lives = state.lives
                 val enemiesAfterCapture = survivingEnemies.filter { enemy ->
                     val captured = enemy.depth >= 1f && enemy.lane == state.playerLane
@@ -162,16 +199,17 @@ object GameReducer {
                 state.copy(
                     frameCount = state.frameCount + 1,
                     lastFrameTimeNanos = intent.frameTimeNanos,
-                    projectiles = survivingProjectiles,
+                    projectiles = finalProjectiles,
                     fireCooldownSec = cooldown,
                     nextProjectileId = nextId,
                     enemies = enemiesAfterCapture,
                     enemySpawnTimerSec = enemySpawnTimer,
                     nextEnemyId = nextEnemyId,
                     nextSpawnLane = nextSpawnLane,
-                    score = state.score + scoreGain,
+                    score = state.score + scoreGain + spikeScoreGain,
                     lives = lives,
                     status = newStatus,
+                    spikes = spikesAfterShooting.toMap(),
                 ) to emptyList()
             }
         }

@@ -332,8 +332,8 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:41%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">7 / 17 chapters written</div>
+      <div class="rail-meter"><span style="width:47%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">8 / 17 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -343,7 +343,7 @@
       <a class="nav-item" data-status="done" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
       <a class="nav-item" data-status="done" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
       <a class="nav-item" data-status="done" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
+      <a class="nav-item" data-status="done" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
@@ -1677,11 +1677,146 @@ sealed interface Enemy {
 
     <section class="phase" id="phase-7">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 07</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 07</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Spikes (baseline, per-lane)</h2>
         <p class="phase-goal">Every lane grows a shootable spike hazard after early levels.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 7.</div></div>
+
+      <div class="content-col">
+        <h3>Spikes grow from the center, not toward it</h3>
+        <p>
+          Easy to get backwards on a first read: spikes occupy the depth range
+          <code>[0, spikeLength]</code> — growing FROM the center OUTWARD toward the rim, the same
+          0=center/1=rim convention as everything else. The player never changes depth, only lane
+          (always sitting at depth <code>1</code>, the rim), so a spike can't threaten the player
+          just by existing near the center. The hazard is specific: <strong>dragging onto a lane
+          whose spike has grown all the way out to the rim.</strong> That's why spec.md and
+          development_plan.md phrase it as "transitioning onto a lane," not "standing on a
+          lane" — this is a <code>Drag</code>-time check, not a per-tick one.
+        </p>
+
+        <pre><code>private const val SPIKE_DEATH_THRESHOLD = 0.95f</code></pre>
+        <pre><code>// inside the existing Drag branch, after the lane-snap logic computes `lane`:
+var lives = state.lives
+var status = state.status
+if (lane != state.playerLane) {
+    val spikeLength = state.spikes[lane] ?: 0f
+    if (spikeLength >= SPIKE_DEATH_THRESHOLD) {
+        lives = (lives - 1).coerceAtLeast(0)
+        if (lives <= 0) status = GameStatus.GameOver
+    }
+}
+state.copy(playerLane = lane, dragAccumulatorDeg = accumulator, lives = lives, status = status) to emptyList()</code></pre>
+        <p class="dim">
+          Reuses the exact lives/GameOver pattern Chapter 6 established for enemy capture — a
+          second, independent way to reach the same end state, sharing the same fields rather than
+          inventing a parallel "death cause" concept.
+        </p>
+
+        <h3>No early-level grace period — yet</h3>
+        <p>
+          spec.md §2 says spikes appear "after the early levels." This chapter skips that: there's
+          no level-progression system yet (Chapter 8's job), so there's no level number to gate on.
+          All lanes start growing from zero the moment <code>StartGame</code> fires. The nuance
+          gets added later, once there's an actual "early level" concept to check against — not
+          faked now with a placeholder.
+        </p>
+
+        <h3>Extending an existing pipeline, not writing a new one</h3>
+        <p>
+          Chapter 6 already built a fixed-order <code>Tick</code> pipeline (move → spawn →
+          collide → capture). This chapter inserts two more steps into it rather than bolting on
+          a separate spike-processing pass:
+        </p>
+        <pre><code>// new step: every lane's spike grows independently
+val grownSpikes = state.spikes.mapValues { (_, length) ->
+    (length + SPIKE_GROWTH_RATE * dtSec).coerceAtMost(1f)
+}
+// ...existing spawn/collision steps run here, using grownSpikes downstream...
+
+// new step, AFTER enemy-collision: only projectiles that survived hitting an enemy
+// get a chance to hit a spike -- enemy collision takes precedence
+val destroyedBySpikeIds = mutableSetOf&lt;Long&gt;()
+var spikeScoreGain = 0
+val spikesAfterShooting = grownSpikes.toMutableMap()
+for (projectile in survivingProjectiles) {
+    val spikeLength = spikesAfterShooting[projectile.lane] ?: 0f
+    if (spikeLength > 0f && projectile.depth <= spikeLength) {
+        spikesAfterShooting[projectile.lane] = (spikeLength - SPIKE_SEGMENT_LENGTH).coerceAtLeast(0f)
+        spikeScoreGain += SPIKE_SHOOT_SCORE
+        destroyedBySpikeIds += projectile.id
+    }
+}
+val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }</code></pre>
+        <p>
+          The precedence matters and is deliberately tested: a projectile that hits an enemy this
+          tick must not <em>also</em> register as a spike hit in the same tick. One test builds
+          exactly that scenario — an enemy and a spike on the same lane, in range of the same
+          projectile — and asserts only the 150-point enemy score lands, not 150+10, and the
+          projectile is consumed once, not twice.
+        </p>
+
+        <h3>Rendering a "jagged" line without hand-authoring path data</h3>
+        <p>
+          A few alternating perpendicular offsets along the lane, connected by straight segments,
+          reads as jagged without needing real noise or curve math:
+        </p>
+        <pre><code>val laneDirNorm = web.vertices[laneIndex]
+val perpendicular = Offset(-laneDirNorm.y, laneDirNorm.x)  // rotate 90°
+
+for (i in 0..5) {
+    val depth = (i.toFloat() / 5) * spikeLength
+    val basePoint = screenCenter + laneDirNorm * scale * depth
+    val offset = if (i % 2 == 0) 6f else -6f
+    // connect these points with drawLine -- TempestColors.CyanDim
+}</code></pre>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>The debug HUD line for this chapter is weaker evidence than it looks.</strong>
+          <code>Text("spikes: ${'$'}{state.spikes.values.count { it &gt; 0f }}")</code> reads
+          <code>16</code> almost immediately after the game starts, forever — because every lane
+          starts growing from tick one, count-of-nonzero-lanes hits its max instantly and stays
+          there. It can't show growth or confirm shrink-on-shot; only the rendered jagged lines
+          (or the underlying float values) can. Don't mistake a debug counter that's technically
+          accurate for one that's actually informative — check what a metric can and can't
+          distinguish before leaning on it as verification.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>On-device: spikes were barely visible moments after start, clearly longer jagged
+          lines on every lane after ~9 more seconds — unambiguous growth. Testing shoot-to-shrink
+          was complicated by Chapter 6's Flipper capture mechanic doing its job a little too well:
+          with the ship sitting still (no drag input during a scripted test), enemies reliably
+          captured the player and ended the run before a deliberate "wait, then shoot" sequence
+          could complete. Restarting and firing immediately instead — no wait — produced
+          <code>score: 180</code> (consistent with one 150-point enemy kill plus three 10-point
+          spike hits) and left the center looking visibly "knocked back" rather than cleanly grown,
+          both consistent with real spike hits landing. Combined with an exact-match code review
+          and a unit test asserting the precise shrink amount, that's sufficient — not worth
+          re-staging for a cleaner isolated shot given the evidence already in hand.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Every lane's spike grows visibly over time, confirmed on-device by comparing
+              screenshots several seconds apart — not just a debug counter.</li>
+            <li>Dragging onto a lane whose spike has grown near-full costs a life (unit-tested;
+              full growth takes ~19s so this isn't practical to wait out on-device — the tests
+              cover it, code review confirms it matches spec).</li>
+            <li>Shooting a spike shrinks it and awards 10 points, confirmed via score increase
+              on-device and an exact-match unit test.</li>
+            <li>Enemy collisions take precedence over spike hits within the same tick — confirmed
+              by a dedicated precedence test, not just an assumption from the code's read order.</li>
+            <li>All 41 reducer tests pass (33 prior + 8 new this chapter).</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-8">

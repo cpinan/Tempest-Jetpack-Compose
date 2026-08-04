@@ -21,6 +21,7 @@ fun TubeRenderer(
     playerLane: Int = 0,
     projectiles: List<Projectile> = emptyList(),
     enemies: List<Enemy> = emptyList(),
+    spikes: Map<Int, Float> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
@@ -83,6 +84,36 @@ fun TubeRenderer(
             radius = 2f,
             center = screenCenter,
         )
+
+        // Draw spikes as jagged lines from center outward
+        for ((laneIndex, spikeLength) in spikes) {
+            if (spikeLength > 0f && laneIndex in web.vertices.indices) {
+                val laneDirNorm = web.vertices[laneIndex]  // normalized direction vector for this lane
+                val perpendicular = Offset(-laneDirNorm.y, laneDirNorm.x)  // perpendicular vector (rotated 90°)
+
+                // Generate 4-5 points along the spike from center to spikeLength
+                val pointCount = 5
+                val spikePoints = mutableListOf<Offset>()
+                for (i in 0..pointCount) {
+                    val depth = (i.toFloat() / pointCount) * spikeLength
+                    val basePoint = screenCenter + laneDirNorm * scale * depth
+                    // Alternate perpendicular offset: ±6f screen pixels
+                    val offset = if (i % 2 == 0) 6f else -6f
+                    val jaggedPoint = basePoint + perpendicular * offset
+                    spikePoints.add(jaggedPoint)
+                }
+
+                // Draw line segments connecting the jagged points
+                for (i in 0 until spikePoints.size - 1) {
+                    drawLine(
+                        color = TempestColors.CyanDim,
+                        start = spikePoints[i],
+                        end = spikePoints[i + 1],
+                        strokeWidth = 2f,
+                    )
+                }
+            }
+        }
 
         // Draw projectiles
         for (projectile in projectiles) {

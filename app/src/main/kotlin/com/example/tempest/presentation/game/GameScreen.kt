@@ -58,6 +58,7 @@ fun GameScreen(
             playerLane = state.playerLane,
             projectiles = state.projectiles,
             enemies = state.enemies,
+            spikes = state.spikes,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -69,6 +70,7 @@ fun GameScreen(
             Text("projectiles: ${state.projectiles.size}")
             Text("score: ${state.score}")
             Text("lives: ${state.lives}")
+            Text("spikes: ${state.spikes.values.count { it > 0f }}")
             Button(onClick = { viewModel.onIntent(GameIntent.StartGame(startLevel)) }) {
                 Text("Start")
             }
