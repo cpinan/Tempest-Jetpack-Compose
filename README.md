@@ -9,12 +9,44 @@ A study rebuild of Atari's **Tempest** (1981) for Android, written in Kotlin wit
 The tube, the claw, the flipping enemies and the dive between levels are all drawn as vectors on a
 `Canvas` and driven by a single pure function.
 
-Open source under the [MIT licence](LICENSE). **📖 [Read the 20-chapter tutorial](#tutorial)** that
-builds this app from an empty project.
+Open source under the [MIT licence](LICENSE).
 
 > **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with,
 > authorized by or endorsed by them. No original Atari code, ROM data or artwork is included here.
 > See [`NOTICE.md`](NOTICE.md) and [Credits](#credits).
+
+## 📖 Start with the tutorial
+
+**➡️ [Read it online](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html)**
+
+This repository exists to be *read*, not just run. The tutorial is a 20-chapter course that
+builds the whole app from an empty Android Studio project — and every chapter was written from
+the real, reviewed code **after** that phase actually shipped, so it documents what happened
+rather than what was planned. That includes the bugs: a frame-rate-dependent control that only
+misbehaved above 60Hz, a test that passed for the wrong reason, and four defects that one
+unfamiliar phone found in ten minutes.
+
+<details>
+<summary><b>All 20 chapters</b></summary>
+
+| # | Chapter | # | Chapter |
+|---|---|---|---|
+| 00 | Project setup | 09 | Game over, high score, SkillStep |
+| 01 | MVI skeleton — no game yet | 10 | Superzapper (2-charge rule) |
+| 02 | Navigation shell + Atari UI kit | 11 | Full enemy roster |
+| 03 | Tube renderer, static | 12 | Remaining web shapes + recoloring |
+| 04 | Player movement — the spinner feel | 13 | Audio & haptics |
+| 05 | Shooting | 14 | Polish pass |
+| 06 | Flipper enemy, collisions, HUD | 15 | Making it actually look like Tempest |
+| 07 | Spikes (baseline, per-lane) | 16 | The tube shoots back |
+| 08 | Warp transition + second web shape | 17 | The control bug you can't see |
+| | | 18 | Making it feel like something |
+| | | 19 | One unfamiliar phone |
+
+</details>
+
+_(GitHub renders `.html` as source, so the hosted link above is the readable one; the file
+itself is [`tutorial.html`](tutorial.html).)_
 
 ---
 
@@ -134,37 +166,12 @@ repeat(30_000 / 16) { composeTestRule.mainClock.advanceTimeBy(16L) }
 Both existing instrumented test classes do this and are the reference to copy. As a bonus it makes
 game progress deterministic instead of a race against wall-clock time.
 
----
-
-## Tutorial
-
-**➡️ [Read it online](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html)** · or open
-[`tutorial.html`](tutorial.html) locally (GitHub shows HTML files as source, so the hosted link is
-the readable one).
-
-A 20-chapter course that builds this app from an empty Android Studio project — each chapter
-written from the real, reviewed code after that phase actually shipped, not from a plan:
-
-| # | Chapter | # | Chapter |
-|---|---|---|---|
-| 00 | Project setup | 09 | Game over, high score, SkillStep |
-| 01 | MVI skeleton — no game yet | 10 | Superzapper (2-charge rule) |
-| 02 | Navigation shell + Atari UI kit | 11 | Full enemy roster |
-| 03 | Tube renderer, static | 12 | Remaining web shapes + recoloring |
-| 04 | Player movement — the spinner feel | 13 | Audio & haptics |
-| 05 | Shooting | 14 | Polish pass |
-| 06 | Flipper enemy, collisions, HUD | 15 | Making it actually look like Tempest |
-| 07 | Spikes (baseline, per-lane) | 16 | The tube shoots back |
-| 08 | Warp transition + second web shape | 17 | The control bug you can't see |
-| | | 18 | Making it feel like something |
-| | | 19 | One unfamiliar phone |
-
 ## Other documentation
 
 | File | What it is |
 |---|---|
 | [`spec.md`](spec.md) | The design spec — rules, scoring, navigation, rendering approach |
-| [`development_plan.md`](development_plan.md) | The 17-phase build order |
+| [`development_plan.md`](development_plan.md) | The original phased build order (phases 0–16; 17–19 were scoped from play feedback and are recorded in `progress.md`) |
 | [`progress.md`](progress.md) | Status, what each phase actually cost, and the ranked list of deferred work |
 | [`delegation_plan.md`](delegation_plan.md) | How phases were split between models, and what got reviewed |
 

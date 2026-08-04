@@ -3906,11 +3906,13 @@ android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|ke
           <span class="icon">VERIFIED</span>
           <span>162 JVM and 8 instrumented tests green. The instrumented suite was re-run
           specifically because <code>MenuScreen</code>'s structure changed and a navigation test
-          reads its text — it passed, so the restructure preserved the contract. Run on the emulator
-          rather than the phone, as no further installs to the device had been asked for.
-          <strong>None of these six fixes is play-verified</strong>: they are compile- and
-          test-verified only, and the portrait lock, the light-mode system bars and the stuck-key
-          release each need a real device to confirm.</span>
+          reads its text — it passed, so the restructure preserved the contract.
+          <strong>Two fixes are confirmed on the Razr itself</strong>: the inner display now renders
+          portrait at 1080×2640 instead of landscape, and all five menu entries — including the
+          <code>SETTINGS</code> and <code>CREDITS</code> that were previously off screen — are
+          present and reachable. The remaining fixes are <em>not</em> device-confirmed: the
+          light-mode system-bar fix can only be demonstrated on a phone actually set to light mode,
+          and the stuck-key release needs a gamepad plus a deliberate focus change mid-press.</span>
         </div>
 
         <div class="done-check">
