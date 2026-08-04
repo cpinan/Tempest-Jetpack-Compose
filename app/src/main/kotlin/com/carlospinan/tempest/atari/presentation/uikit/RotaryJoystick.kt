@@ -34,7 +34,7 @@ import kotlinx.coroutines.isActive
  * turned out to be. Rotation is now integrated against real frame time, exactly like the game
  * loop's own `dt` (spec.md §11).
  */
-private const val MAX_DEG_PER_SEC = 240f
+internal const val MAX_DEG_PER_SEC = 240f
 
 /** A frame longer than this (app resumed, GC pause) is clamped rather than applied as one big
  * jump, same guard the game loop's `dt` uses. */

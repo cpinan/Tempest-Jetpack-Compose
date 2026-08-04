@@ -93,4 +93,67 @@ class LevelFactoryTest {
         assertEquals(1, LevelFactory.paletteIndexFor(32))
         assertEquals(2, LevelFactory.paletteIndexFor(33))
     }
+
+    // === Generated shapes past the authored roster (spec.md §19) ===
+
+    @Test
+    fun `webFor keeps using the authored cycle up to LAST_AUTHORED_LEVEL`() {
+        // Level 99 is (99-1) % 16 == 2, i.e. the third authored shape -- not a generated one.
+        assertEquals(
+            LevelFactory.webFor(3).vertices,
+            LevelFactory.webFor(LevelFactory.LAST_AUTHORED_LEVEL).vertices,
+        )
+    }
+
+    @Test
+    fun `webFor generates a shape past LAST_AUTHORED_LEVEL instead of repeating the cycle`() {
+        val generated = LevelFactory.webFor(LevelFactory.LAST_AUTHORED_LEVEL + 1)
+        // (100-1) % 16 == 3, the fourth authored shape. If the cycle were still running, these
+        // would be identical -- that they are not is the whole point of this phase.
+        val wouldHaveBeen = LevelFactory.webFor(4)
+        assertTrue(
+            "level 100 should not simply repeat the authored cycle",
+            generated.vertices != wouldHaveBeen.vertices,
+        )
+    }
+
+    @Test
+    fun `generated shapes are a pure function of the level, not of call order`() {
+        // The project's rule is that randomness is an *input*, never a call. If randomWeb reached
+        // for Random, calling it twice would disagree and this would fail.
+        repeat(3) {
+            assertEquals(LevelFactory.webFor(137).vertices, LevelFactory.webFor(137).vertices)
+        }
+        assertEquals(LevelFactory.randomWeb(250).vertices, LevelFactory.randomWeb(250).vertices)
+    }
+
+    @Test
+    fun `generated shapes keep the standard lane count and stay inside a usable radius`() {
+        for (level in 100..160) {
+            val web = LevelFactory.webFor(level)
+            assertEquals("level $level lane count", 16, web.vertices.size)
+            web.vertices.forEach { v ->
+                val r = kotlin.math.hypot(v.x, v.y)
+                // The radius clamp in randomWeb guarantees a minimum tube width; without it a deep
+                // enough lobe would pinch the tube shut and lanes would land on top of each other.
+                assertTrue("level $level vertex radius $r too small", r > 0.30f)
+                assertTrue("level $level vertex radius $r too large", r <= 1.01f)
+            }
+        }
+    }
+
+    @Test
+    fun `generated levels include both closed tubes and open fields`() {
+        val webs = (100..160).map { LevelFactory.webFor(it) }
+        assertTrue("expected some closed generated tubes", webs.any { it.closed })
+        assertTrue("expected some open generated fields", webs.any { !it.closed })
+    }
+
+    @Test
+    fun `consecutive generated levels differ from each other`() {
+        // A seed that collapsed to the same coefficients for every level would technically satisfy
+        // every other test here while producing one shape forever.
+        val distinct = (100..130).map { LevelFactory.webFor(it).vertices }.distinct()
+        assertTrue("expected varied generated shapes, got ${distinct.size}", distinct.size >= 20)
+    }
 }

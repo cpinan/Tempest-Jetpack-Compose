@@ -1,5 +1,6 @@
 package com.carlospinan.tempest.atari.presentation.game
 
+import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.foundation.background
@@ -19,15 +20,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -40,13 +52,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.carlospinan.tempest.atari.domain.engine.LevelFactory
+import com.carlospinan.tempest.atari.presentation.uikit.MAX_DEG_PER_SEC
 import com.carlospinan.tempest.atari.presentation.uikit.RotaryJoystick
 import com.carlospinan.tempest.atari.presentation.uikit.TempestColors
 import com.carlospinan.tempest.atari.presentation.uikit.VectorButton
 import com.carlospinan.tempest.atari.presentation.uikit.VectorPanel
+import kotlin.math.min
 import kotlin.random.Random
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+
+/** Blur radius of the bloom underlay, in pixels. Wide enough to read as a halo around a thin vector
+ * line, narrow enough that the tube doesn't turn into a smear. API 31+ only. */
+private const val BLOOM_RADIUS_PX = 18f
+
+/** How much of the blurred pass shows through. The crisp pass is drawn on top at full opacity, so
+ * this only controls how much light spills around the lines. */
+private const val BLOOM_ALPHA = 0.55f
 
 @Composable
 fun GameScreen(
@@ -58,7 +80,18 @@ fun GameScreen(
     val context = LocalContext.current
     val vibrator = remember { context.getSystemService(Vibrator::class.java) }
 
+    // Decorative state (particles, shake). Deliberately not in GameState -- see VisualFx.kt.
+    val fx = remember { VisualFxState() }
+    var fxElapsedSec by remember { mutableFloatStateOf(0f) }
+
+    // Gamepad / keyboard steering. A held D-pad direction is a *velocity* just like the on-screen
+    // stick at full deflection, so it is integrated in the game loop rather than stepped per key
+    // event -- key auto-repeat rates vary by device and would otherwise set the turn speed.
+    var padDirection by remember { mutableFloatStateOf(0f) }
+    val gamepadFocus = remember { FocusRequester() }
+
     LaunchedEffect(startLevel) {
+        fx.clear()
         val highScoreAtStart = viewModel.highScoreRepository.highScore.first()
         viewModel.onIntent(GameIntent.StartGame(startLevel, highScoreAtStart = highScoreAtStart))
     }
@@ -86,16 +119,34 @@ fun GameScreen(
                     }
                     vibrator?.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
                 }
+                // Purely cosmetic. The reducer said what happened and where; this layer is the only
+                // place that decides it looks like flying debris and a jolt.
+                is GameEffect.Burst -> fx.addBurst(effect.lane, effect.depth, effect.kind)
+                is GameEffect.Shake -> fx.addShake(effect.intensity)
             }
         }
     }
 
     // Game loop: one Tick per Compose frame, synced to the display's frame clock (spec.md §11) —
     // not a fixed delay(), so the reducer's dt computation reflects actual elapsed frame time.
+    // The same frame time advances the decorative effects, so they are frame-rate independent for
+    // exactly the reason the steering had to become so in Chapter 17.
     LaunchedEffect(Unit) {
+        var lastFxNanos = 0L
         while (isActive) {
             withFrameNanos { frameTimeNanos ->
                 viewModel.onIntent(GameIntent.Tick(frameTimeNanos, randomSeed = Random.nextInt()))
+                val dtSec = if (lastFxNanos == 0L) {
+                    0f
+                } else {
+                    ((frameTimeNanos - lastFxNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                }
+                lastFxNanos = frameTimeNanos
+                fxElapsedSec += dtSec
+                fx.advance(dtSec)
+                if (padDirection != 0f && dtSec > 0f) {
+                    viewModel.onIntent(GameIntent.Drag(padDirection * MAX_DEG_PER_SEC * dtSec))
+                }
             }
         }
     }
@@ -109,21 +160,88 @@ fun GameScreen(
     // Steering is a dedicated joystick rather than a drag-anywhere gesture: the cabinet's spinner
     // is a velocity control (spin it, the claw keeps going), and a drag is a position control that
     // runs out of screen. See RotaryJoystick's doc comment.
-    Box(Modifier.fillMaxSize()) {
-        // Tube renderer (background)
-        TubeRenderer(
-            web = state.web,
-            playerLane = state.playerLane,
-            projectiles = state.projectiles,
-            enemies = state.enemies,
-            enemyBullets = state.enemyBullets,
-            playerDepth = if (state.status == GameStatus.Warping) state.warpPlayerDepth else 1f,
-            spikes = state.spikes,
-            warpProgress = warpProgress,
-            paletteIndex = LevelFactory.paletteIndexFor(state.level),
-            invisibleWeb = LevelFactory.isInvisibleLevel(state.level),
-            modifier = Modifier.fillMaxSize(),
-        )
+    // A physical controller or keyboard drives the same intents the touch controls do -- there is no
+    // second input path into the reducer, so the two can't diverge. Analog sticks arrive as generic
+    // MotionEvents rather than key events and are not handled yet; the D-pad is.
+    LaunchedEffect(Unit) { runCatching { gamepadFocus.requestFocus() } }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .focusRequester(gamepadFocus)
+            .focusable()
+            .onKeyEvent { event ->
+                val pressed = event.type == KeyEventType.KeyDown
+                when (event.key) {
+                    Key.DirectionLeft, Key.A -> {
+                        padDirection = if (pressed) -1f else 0f
+                        true
+                    }
+                    Key.DirectionRight, Key.D -> {
+                        padDirection = if (pressed) 1f else 0f
+                        true
+                    }
+                    Key.ButtonA, Key.Spacebar, Key.DirectionCenter -> {
+                        // Press-and-hold, exactly like the on-screen FIRE button.
+                        viewModel.onIntent(if (pressed) GameIntent.FireDown else GameIntent.FireUp)
+                        true
+                    }
+                    Key.ButtonB, Key.ButtonX, Key.Z -> {
+                        if (pressed) viewModel.onIntent(GameIntent.ZapperPressed(Random.nextInt()))
+                        true
+                    }
+                    Key.ButtonStart, Key.P -> {
+                        if (pressed) viewModel.onIntent(GameIntent.TogglePause)
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        // One description of the scene, rendered up to twice: once blurred as a bloom underlay on
+        // API 31+, then crisp on top. Hoisted so the two passes can never drift apart.
+        val renderTube: @Composable (Modifier) -> Unit = { tubeModifier ->
+            TubeRenderer(
+                web = state.web,
+                playerLane = state.playerLane,
+                projectiles = state.projectiles,
+                enemies = state.enemies,
+                enemyBullets = state.enemyBullets,
+                playerDepth = if (state.status == GameStatus.Warping) state.warpPlayerDepth else 1f,
+                spikes = state.spikes,
+                warpProgress = warpProgress,
+                paletteIndex = LevelFactory.paletteIndexFor(state.level),
+                invisibleWeb = LevelFactory.isInvisibleLevel(state.level),
+                bursts = fx.bursts,
+                modifier = tubeModifier,
+            )
+        }
+
+        // Camera shake, applied as a layer transform rather than by moving the projection: the tube
+        // is what shakes, the HUD and the controls stay put, which is what makes it read as impact
+        // rather than as a rendering glitch.
+        val shakeModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val offset = fx.shakeOffset(fxElapsedSec, min(size.width, size.height))
+                translationX = offset.x
+                translationY = offset.y
+            }
+
+        // Real gaussian bloom on API 31+, where RenderEffect exists. Below that the layered-stroke
+        // glow the renderer has always drawn is the whole effect -- it still looks correct, just
+        // less soft, so this is an enhancement rather than a second code path to maintain.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            renderTube(
+                shakeModifier
+                    .graphicsLayer {
+                        renderEffect = BlurEffect(BLOOM_RADIUS_PX, BLOOM_RADIUS_PX, TileMode.Decal)
+                        alpha = BLOOM_ALPHA
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    },
+            )
+        }
+        renderTube(shakeModifier)
 
         // HUD overlay (foreground) -- arcade-style readout (score/level/lives/zapper) plus a
         // persistent, unobtrusive control legend. Real cabinet controls (spinner + 2 buttons) are

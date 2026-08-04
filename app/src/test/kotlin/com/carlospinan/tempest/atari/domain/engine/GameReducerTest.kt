@@ -7,6 +7,7 @@ import com.carlospinan.tempest.atari.domain.model.Projectile
 import com.carlospinan.tempest.atari.domain.model.PulsarPulseState
 import com.carlospinan.tempest.atari.domain.model.TankerCargo
 import com.carlospinan.tempest.atari.domain.model.WebShape
+import com.carlospinan.tempest.atari.presentation.game.BurstKind
 import com.carlospinan.tempest.atari.presentation.game.GameEffect
 import com.carlospinan.tempest.atari.presentation.game.GameIntent
 import com.carlospinan.tempest.atari.presentation.game.GameState
@@ -339,6 +340,103 @@ class GameReducerTest {
         assertEquals(1, result.enemies.size)
         val expectedDepth = 0.5f + expectedDepthChange
         assertEquals(expectedDepth, (result.enemies[0] as Enemy.Flipper).depth, 0.001f)
+    }
+
+    // === Visual effect emissions (Burst / Shake) ===
+    // These are decorative, but they are still part of the reducer's effect contract: the reducer
+    // names what happened and where, and the UI decides what it looks like. Asserting the emission
+    // here is what keeps a future refactor from silently dropping the feedback.
+
+    @Test
+    fun `Destroying an enemy emits a Burst at that enemy's own lane and depth`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 8,  // away from the kill, so no player Burst muddies the assertion
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 1, lane = 3, depth = 0.5f)),
+            level = FULL_SPEED_LEVEL,
+        )
+        val (_, effects) = GameReducer.reduce(
+            initial,
+            GameIntent.Tick(frameTimeNanos = 1_000_000_000L + 16_666_667L),
+        )
+
+        val burst = effects.filterIsInstance<GameEffect.Burst>().single()
+        assertEquals(BurstKind.Enemy, burst.kind)
+        assertEquals(3, burst.lane)
+        assertEquals(0.5f, burst.depth, 0.02f)
+    }
+
+    @Test
+    fun `Losing a life emits a Player Burst at the rim and a Shake`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 4,
+            lastFrameTimeNanos = 1_000_000_000L,
+            // A Flipper already at the rim on the player's lane captures on this tick.
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 4, depth = 1f, flipCooldown = 1f)),
+            lives = 3,
+            level = FULL_SPEED_LEVEL,
+        )
+        val (result, effects) = GameReducer.reduce(
+            initial,
+            GameIntent.Tick(frameTimeNanos = 1_000_000_000L + 16_666_667L),
+        )
+
+        assertEquals(2, result.lives)
+        val burst = effects.filterIsInstance<GameEffect.Burst>().single()
+        assertEquals(BurstKind.Player, burst.kind)
+        assertEquals(4, burst.lane)
+        assertEquals(1f, burst.depth, 0.001f)
+
+        val shake = effects.filterIsInstance<GameEffect.Shake>().single()
+        assertTrue("shake intensity should be a 0..1 severity", shake.intensity in 0f..1f)
+        assertTrue("a death should shake hard", shake.intensity > 0.5f)
+    }
+
+    @Test
+    fun `Shooting a spike emits a Spike Burst but never a Shake`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 9,
+            lastFrameTimeNanos = 1_000_000_000L,
+            projectiles = listOf(Projectile(id = 1, lane = 2, depth = 0.3f)),
+            spikes = mapOf(2 to 0.5f),
+            level = FULL_SPEED_LEVEL,
+        )
+        val (_, effects) = GameReducer.reduce(
+            initial,
+            GameIntent.Tick(frameTimeNanos = 1_000_000_000L + 16_666_667L),
+        )
+
+        val burst = effects.filterIsInstance<GameEffect.Burst>().single()
+        assertEquals(BurstKind.Spike, burst.kind)
+        assertEquals(2, burst.lane)
+        // Shake is reserved for losing a life; a spike hit is routine and must not jolt the camera.
+        assertTrue(effects.filterIsInstance<GameEffect.Shake>().isEmpty())
+    }
+
+    @Test
+    fun `An ordinary tick with nothing happening emits no Burst or Shake`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 8, depth = 0.2f, flipCooldown = 1f)),
+            level = FULL_SPEED_LEVEL,
+        )
+        val (_, effects) = GameReducer.reduce(
+            initial,
+            GameIntent.Tick(frameTimeNanos = 1_000_000_000L + 16_666_667L),
+        )
+
+        assertTrue(effects.filterIsInstance<GameEffect.Burst>().isEmpty())
+        assertTrue(effects.filterIsInstance<GameEffect.Shake>().isEmpty())
     }
 
     // === Opening speed ramp ===

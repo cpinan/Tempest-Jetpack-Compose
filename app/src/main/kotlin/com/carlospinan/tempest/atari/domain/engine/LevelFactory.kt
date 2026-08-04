@@ -11,8 +11,8 @@ object LevelFactory {
      * The arcade's levels all keep a high, roughly constant lane count -- only the *outline*
      * changes between a circle, a square, a plus and a flat line. Building the square from
      * `circleWeb(sides = 4)` gave a literal 4-lane web instead: four enormous wedges, nothing like
-     * the reference screenshots, and (because entity size scales with lane width) a comically
-     * oversized player. Every shape below is therefore an outline *sampled* into ~16 lanes via
+     * the arcade's square, and (because entity size scales with lane width) a comically oversized
+     * player. Every shape below is therefore an outline *sampled* into ~16 lanes via
      * `outlineWeb`, not a polygon whose corner count doubles as its lane count.
      */
     private const val STANDARD_LANES = 16
@@ -227,8 +227,65 @@ object LevelFactory {
         0.25 + 0.75 * kotlin.math.sqrt(kotlin.math.abs(cos(2 * t)))
     }
 
-    /** Level n uses shapes[(n-1) % shapes.size] -- spec.md §4/§9.2 repeat cycle. */
-    fun webFor(level: Int): WebShape = shapes[(level - 1).mod(shapes.size)]()
+    /**
+     * The last level with a hand-authored arcade geometry. Past this, shapes are generated
+     * (spec.md §19) rather than repeating the 16-shape cycle for the rest of time.
+     */
+    const val LAST_AUTHORED_LEVEL = 99
+
+    /**
+     * Level n uses shapes[(n-1) % shapes.size] up to [LAST_AUTHORED_LEVEL] -- spec.md §4/§9.2
+     * repeat cycle -- and a generated shape after that.
+     */
+    fun webFor(level: Int): WebShape =
+        if (level > LAST_AUTHORED_LEVEL) randomWeb(level)
+        else shapes[(level - 1).mod(shapes.size)]()
+
+    /**
+     * A generated tube for levels past [LAST_AUTHORED_LEVEL] (spec.md §19).
+     *
+     * Seeded **by the level number alone**, so it is a pure function of its input like every other
+     * shape here: level 137 draws the same tube on every device, every run and every replay of a
+     * test. Nothing calls `Random` -- the project's rule that randomness is an *input* rather than a
+     * call (see `Tick(randomSeed)`) would otherwise be broken by the level geometry of all things.
+     *
+     * The curve is a small sum of sine harmonics over the radius. That is deliberately a narrow
+     * family: it can produce lobed, pinched and wavy rims that read as new shapes, but it cannot
+     * produce a self-intersecting or degenerate outline that `outlineWeb` would sample into
+     * nonsense. A clamp on the radius guarantees a minimum tube width no matter the coefficients.
+     */
+    fun randomWeb(level: Int): WebShape {
+        val seed = level.toLong() * 2654435761L
+        fun coefficient(index: Int, spread: Float): Float {
+            // Deterministic, uniform-ish in -spread..spread.
+            var x = seed + index * 0x9E3779B97F4A7C15uL.toLong()
+            x = x xor (x ushr 29)
+            x *= -0x7EE3623A03A5C00DL
+            x = x xor (x ushr 32)
+            val unit = ((x and 0xFFFFFF).toFloat() / 0xFFFFFF.toFloat())
+            return (unit * 2f - 1f) * spread
+        }
+
+        // Three harmonics: how many lobes, and how deep each one cuts.
+        val harmonicA = 2 + ((seed ushr 7) and 0x3L).toInt()   // 2..5 lobes
+        val harmonicB = harmonicA + 1 + ((seed ushr 11) and 0x3L).toInt()
+        val ampA = coefficient(1, 0.30f)
+        val ampB = coefficient(2, 0.16f)
+        val phase = coefficient(3, PI.toFloat())
+
+        val corners = polarCorners(72) { theta ->
+            val r = 1.0 +
+                ampA * sin(harmonicA * theta + phase) +
+                ampB * sin(harmonicB * theta)
+            // Never let a lobe pinch the tube shut or balloon past the play area.
+            r.coerceIn(0.42, 1.0)
+        }
+
+        // A quarter of generated levels are open fields, matching the authored roster's own mix of
+        // closed tubes to open ones rather than making every late level orbitable.
+        val closed = (seed ushr 17) and 0x3L != 0L
+        return outlineWeb(corners, STANDARD_LANES, closed = closed)
+    }
 
     /**
      * Levels 65-80 are the arcade's invisible set: the geometric web isn't drawn at all, so the

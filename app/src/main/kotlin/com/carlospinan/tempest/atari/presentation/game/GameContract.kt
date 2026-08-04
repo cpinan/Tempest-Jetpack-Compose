@@ -122,4 +122,20 @@ sealed interface GameEffect {
     data object ZapperFiredRandom : GameEffect
     data class PlaySound(val id: SoundId) : GameEffect
     data class Vibrate(val pattern: HapticPattern) : GameEffect
+
+    /**
+     * Something blew up at a place in the tube. The reducer names *what happened and where*, in its
+     * own lane/depth coordinates; the UI decides whether that is particles, a flash or nothing at
+     * all -- the same division of labour [PlaySound] has had since Chapter 13.
+     */
+    data class Burst(val lane: Int, val depth: Float, val kind: BurstKind) : GameEffect
+
+    /**
+     * Ask the camera to shake. [intensity] is a 0..1 severity, deliberately not a pixel count:
+     * pixels are a rendering decision and the reducer has no business knowing the screen size.
+     */
+    data class Shake(val intensity: Float) : GameEffect
 }
+
+/** What kind of burst happened, so the UI can pick a colour and a scale for it. */
+enum class BurstKind { Enemy, Player, Spike }

@@ -117,7 +117,7 @@ private class TubeProjection(
  */
 
 /** Player: a claw straddling the full width of its lane, two prongs reaching back into the tube
- * with a shallow notch between them (references 001/002 -- the yellow shape spanning one wedge).
+ * with a shallow notch between them -- the arcade's claw spans one wedge, it is not a point sprite.
  *
  * Built in screen space from the rim corners and sized off the lane's own width, deliberately NOT
  * by projecting a second, shallower depth: 1/z foreshortening is so aggressive near the rim that
@@ -237,6 +237,8 @@ fun TubeRenderer(
     warpProgress: Float = 0f,
     paletteIndex: Int = 0,
     invisibleWeb: Boolean = false,
+    /** Decorative only -- see VisualFx.kt. Never read by any gameplay rule. */
+    bursts: List<BurstFx> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
@@ -297,7 +299,7 @@ fun TubeRenderer(
         }
 
         // Spikes: a shaft up the middle of the lane with rungs, growing from the far end toward the
-        // player -- so a long spike genuinely reaches down the tube at you (references 001/003).
+        // player -- so a long spike genuinely reaches down the tube at you.
         for ((laneIndex, spikeLength) in spikes) {
             if (spikeLength <= 0f || laneIndex !in web.vertices.indices) continue
             val across = projection.laneAxis(laneIndex).second
@@ -377,6 +379,52 @@ fun TubeRenderer(
             val (edgeA, edgeB) = projection.laneEdges(playerLane, playerDepth)
             val along = projection.laneAxis(playerLane).first
             drawClaw(edgeA, edgeB, along, entityCap, TempestColors.Magenta)
+        }
+
+        // Warp streaks: lanes stretching past the camera as it dives. Drawn from each near-rim
+        // vertex outward, away from the vanishing point, so they read as the tube's own walls
+        // smearing rather than as a separate particle effect bolted on top.
+        if (warpProgress > 0.02f) {
+            val streakAlpha = (warpProgress * 1.4f).coerceAtMost(0.75f)
+            val streakLength = minDim * 0.5f * warpProgress
+            for (vertex in nearRing) {
+                val outward = vertex - vanishingPoint
+                val dist = outward.getDistance()
+                if (dist <= 0.001f) continue
+                val dir = outward / dist
+                drawLine(
+                    tubeColor.copy(alpha = streakAlpha * 0.35f),
+                    vertex,
+                    vertex + dir * streakLength,
+                    strokeWidth = 5f,
+                )
+                drawLine(
+                    tubeColor.copy(alpha = streakAlpha),
+                    vertex,
+                    vertex + dir * streakLength * 0.7f,
+                    strokeWidth = 2f,
+                )
+            }
+        }
+
+        // Particle bursts. Projected through the same TubeProjection as everything else, so debris
+        // from a kill at the far end is correctly small and correctly placed up the tube.
+        for (burst in bursts) {
+            if (burst.lane !in web.vertices.indices) continue
+            val origin = projection.laneCenter(burst.lane, burst.depth)
+            val t = burst.progress
+            // Ease-out: shards leave fast and coast, which reads as an explosion. Linear reads as
+            // a slow expanding ring.
+            val travel = (1f - (1f - t) * (1f - t)) *
+                (projection.laneWidth(burst.lane, burst.depth) * 1.6f + minDim * 0.02f)
+            val alpha = (1f - t) * (1f - t)
+            if (alpha <= 0.01f) continue
+            repeat(burst.shardCount) { i ->
+                val (dir, speed) = burst.shard(i)
+                val far = origin + dir * (travel * speed)
+                val near = origin + dir * (travel * speed * 0.72f)
+                drawLine(burst.color.copy(alpha = alpha), near, far, strokeWidth = 2.5f)
+            }
         }
     }
 }

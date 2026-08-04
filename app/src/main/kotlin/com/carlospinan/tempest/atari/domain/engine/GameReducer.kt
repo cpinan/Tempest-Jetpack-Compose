@@ -5,6 +5,7 @@ import com.carlospinan.tempest.atari.domain.model.EnemyBullet
 import com.carlospinan.tempest.atari.domain.model.Projectile
 import com.carlospinan.tempest.atari.domain.model.PulsarPulseState
 import com.carlospinan.tempest.atari.domain.model.TankerCargo
+import com.carlospinan.tempest.atari.presentation.game.BurstKind
 import com.carlospinan.tempest.atari.presentation.game.GameEffect
 import com.carlospinan.tempest.atari.presentation.game.GameIntent
 import com.carlospinan.tempest.atari.presentation.game.GameState
@@ -86,6 +87,13 @@ private fun openingSpeedScaleFor(level: Int): Float = when {
     else -> OPENING_SPEED_SCALE +
         (1f - OPENING_SPEED_SCALE) * (level - 1) / (FULL_SPEED_LEVEL - 1).toFloat()
 }
+
+/**
+ * Severity of the camera shake on losing a life, on [GameEffect.Shake]'s 0..1 scale. A near-maximum
+ * value because this is the only event that uses it -- every other impact is a burst and a sound.
+ * Shake used for anything smaller stops meaning "you were hit".
+ */
+private const val PLAYER_DEATH_SHAKE = 0.85f
 
 /** Enemy speeds ease in over the opening levels, then ramp with difficulty tier from there. */
 private fun speedScaleFor(level: Int): Float =
@@ -283,6 +291,8 @@ object GameReducer {
                                 lives = (lives - 1).coerceAtLeast(0)
                                 effects += GameEffect.PlaySound(SoundId.PlayerCapture)
                                 effects += GameEffect.Vibrate(HapticPattern.Capture)
+                                effects += GameEffect.Burst(lane, 1f, BurstKind.Player)
+                                effects += GameEffect.Shake(PLAYER_DEATH_SHAKE)
                                 if (lives <= 0) {
                                     status = GameStatus.GameOver
                                     isNewHighScore = state.score > state.highScoreAtStart
@@ -401,6 +411,8 @@ object GameReducer {
                             val diveEffects = mutableListOf<GameEffect>(
                                 GameEffect.PlaySound(SoundId.PlayerCapture),
                                 GameEffect.Vibrate(HapticPattern.Capture),
+                                GameEffect.Burst(state.playerLane, divedDepth, BurstKind.Player),
+                                GameEffect.Shake(PLAYER_DEATH_SHAKE),
                             )
                             if (livesAfter <= 0) diveEffects += GameEffect.PlaySound(SoundId.GameOver)
                             return state.copy(
@@ -794,6 +806,7 @@ object GameReducer {
                             destroyedProjectileIds += hit.id
                             scoreGain += scoreFor(enemy)
                             tickEffects += GameEffect.PlaySound(soundFor(enemy))
+                            tickEffects += GameEffect.Burst(enemy.lane, enemy.depth, BurstKind.Enemy)
                             if (enemy is Enemy.Tanker) {
                                 survivingEnemies += splitTankerCargo(enemy, nextEnemyId)
                                 nextEnemyId += 2
@@ -818,6 +831,7 @@ object GameReducer {
                             spikeScoreGain += SPIKE_SHOOT_SCORE
                             destroyedBySpikeIds += projectile.id
                             tickEffects += GameEffect.PlaySound(SoundId.SpikeHit)
+                            tickEffects += GameEffect.Burst(projectile.lane, projectile.depth, BurstKind.Spike)
                         }
                     }
                     val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }
@@ -835,10 +849,14 @@ object GameReducer {
                     repeat(livesLostToBullets) {
                         tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
                         tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
+                        tickEffects += GameEffect.Burst(state.playerLane, 1f, BurstKind.Player)
+                        tickEffects += GameEffect.Shake(PLAYER_DEATH_SHAKE)
                     }
                     repeat(pulsarDischargeHitsThisTick) {
                         tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
                         tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
+                        tickEffects += GameEffect.Burst(state.playerLane, 1f, BurstKind.Player)
+                        tickEffects += GameEffect.Shake(PLAYER_DEATH_SHAKE)
                     }
                     val enemiesAfterCapture = survivingEnemies.filter { enemy ->
                         val captured = when (enemy) {
@@ -853,6 +871,8 @@ object GameReducer {
                             lives -= 1
                             tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
                             tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
+                            tickEffects += GameEffect.Burst(state.playerLane, 1f, BurstKind.Player)
+                            tickEffects += GameEffect.Shake(PLAYER_DEATH_SHAKE)
                         }
                         !captured
                     }
