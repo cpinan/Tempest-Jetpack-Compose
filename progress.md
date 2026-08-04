@@ -3,7 +3,7 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 35 commits, builds green
+**Last updated:** 2026-08-04 · **Repo:** git initialized, 36 commits, builds green
 (`./gradlew build` passing, 149 JVM + 8 instrumented tests) · **Tutorial:** 17/17 chapters written
 
 ---
@@ -183,6 +183,12 @@ not speculative work). Invisible levels 65-80 are already done.
 ---
 
 ## Notes worth not rediscovering
+
+- **Package is `com.carlospinan.tempest.atari`** (renamed from the `com.example.*` placeholder,
+  which Google Play rejects outright). DataStore keys its files by package, so that rename reset
+  every saved high score -- worth knowing before anyone hunts for "lost" scores. The app label is
+  still `Tempest`; note that is Atari's trademark, fine for this demonstration build but it would
+  need a distinct name before any public release.
 
 - **`GameScreen` can never be idle.** Its game loop is an endless `withFrameNanos` loop, so any new
   Compose UI test must set `composeTestRule.mainClock.autoAdvance = false` and advance the clock

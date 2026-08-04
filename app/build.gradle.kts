@@ -8,11 +8,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.tempest"
+    namespace = "com.carlospinan.tempest.atari"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.tempest"
+        applicationId = "com.carlospinan.tempest.atari"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

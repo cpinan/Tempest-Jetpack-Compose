@@ -419,9 +419,11 @@
         </p>
         <ul>
           <li>Name: <code>Tempest</code> (or your real app name)</li>
-          <li>Package name: <code>com.example.tempest</code> — swap <code>com.example</code> for
-            your own domain-reversed namespace if you have one; it doesn't matter for a learning
-            project, but pick it once and don't change it mid-course, package renames are a pain.</li>
+          <li>Package name: <code>com.carlospinan.tempest.atari</code> — use your own
+            domain-reversed namespace. Do <strong>not</strong> ship <code>com.example.*</code>: Play
+            rejects it outright, and it is the app's permanent identity. Pick it once and don't
+            change it mid-course. This project did rename late, and it cost a full source move plus
+            a reset of every saved high score, because DataStore keys its files by package.</li>
           <li>Minimum SDK: <strong>API 26</strong> — this is a deliberate floor, not the default.
             Chapter 3 uses <code>BlurMaskFilter</code> for the vector glow effect, which works
             reliably back to API 21, but 26 is where a few coroutine/lifecycle APIs we lean on
@@ -475,11 +477,11 @@ dependencies {
         </p>
 
         <h3>Package skeleton</h3>
-        <p>Right-click <code>com.example.tempest</code> in the project tree → New → Package, and
+        <p>Right-click <code>com.carlospinan.tempest.atari</code> in the project tree → New → Package, and
         create these as empty packages (no files yet, just the folders — later chapters fill
         them in one at a time):</p>
 
-        <pre><code>com.example.tempest/
+        <pre><code>com.carlospinan.tempest.atari/
 ├── domain/
 │   ├── model/
 │   ├── engine/
@@ -571,7 +573,7 @@ git commit -m "Project scaffold: Compose template + dependencies + package skele
         <p>Create <code>presentation/game/GameContract.kt</code>. Start small — this file grows
         over the next several chapters, don't try to write the final version now:</p>
 
-        <pre><code>package com.example.tempest.presentation.game
+        <pre><code>package com.carlospinan.tempest.atari.presentation.game
 
 sealed interface GameIntent {
     data object StartGame : GameIntent
@@ -593,12 +595,12 @@ sealed interface GameEffect
         <code>domain</code>, not <code>presentation</code> — it must not import anything from
         <code>android.*</code>, ever, for the rest of the project.</p>
 
-        <pre><code>package com.example.tempest.domain.engine
+        <pre><code>package com.carlospinan.tempest.atari.domain.engine
 
-import com.example.tempest.presentation.game.GameEffect
-import com.example.tempest.presentation.game.GameIntent
-import com.example.tempest.presentation.game.GameState
-import com.example.tempest.presentation.game.GameStatus
+import com.carlospinan.tempest.atari.presentation.game.GameEffect
+import com.carlospinan.tempest.atari.presentation.game.GameIntent
+import com.carlospinan.tempest.atari.presentation.game.GameState
+import com.carlospinan.tempest.atari.presentation.game.GameStatus
 
 object GameReducer {
     fun reduce(state: GameState, intent: GameIntent): Pair<GameState, List<GameEffect>> =
@@ -619,11 +621,11 @@ object GameReducer {
         </p>
 
         <h3>The ViewModel — thin glue, not where logic lives</h3>
-        <pre><code>package com.example.tempest.presentation.game
+        <pre><code>package com.carlospinan.tempest.atari.presentation.game
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.tempest.domain.engine.GameReducer
+import com.carlospinan.tempest.atari.domain.engine.GameReducer
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -654,7 +656,7 @@ class GameViewModel : ViewModel() {
         </p>
 
         <h3>A screen that just proves the wiring</h3>
-        <pre><code>package com.example.tempest.presentation.game
+        <pre><code>package com.carlospinan.tempest.atari.presentation.game
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
@@ -686,11 +688,11 @@ fun GameScreen(viewModel: GameViewModel = viewModel()) {
         <p>Create <code>test/.../domain/engine/GameReducerTest.kt</code> under
         <code>src/test</code> (JVM unit tests, not <code>src/androidTest</code>):</p>
 
-        <pre><code>package com.example.tempest.domain.engine
+        <pre><code>package com.carlospinan.tempest.atari.domain.engine
 
-import com.example.tempest.presentation.game.GameIntent
-import com.example.tempest.presentation.game.GameState
-import com.example.tempest.presentation.game.GameStatus
+import com.carlospinan.tempest.atari.presentation.game.GameIntent
+import com.carlospinan.tempest.atari.presentation.game.GameState
+import com.carlospinan.tempest.atari.presentation.game.GameStatus
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -765,7 +767,7 @@ class GameReducerTest {
           anti-pattern navigation guidance warns against. So the real graph is just three routes:
         </p>
 
-        <pre><code>package com.example.tempest.presentation.nav
+        <pre><code>package com.carlospinan.tempest.atari.presentation.nav
 
 import kotlinx.serialization.Serializable
 
@@ -797,7 +799,7 @@ sealed interface Route {
           miserable to debug. One owner, one place to reason about the back stack.
         </p>
 
-        <pre><code>package com.example.tempest.presentation.nav
+        <pre><code>package com.carlospinan.tempest.atari.presentation.nav
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -812,9 +814,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import com.example.tempest.presentation.game.GameScreen
-import com.example.tempest.presentation.menu.MenuScreen
-import com.example.tempest.presentation.splash.SplashScreen
+import com.carlospinan.tempest.atari.presentation.game.GameScreen
+import com.carlospinan.tempest.atari.presentation.menu.MenuScreen
+import com.carlospinan.tempest.atari.presentation.splash.SplashScreen
 
 private const val TRANSITION_MS = 220
 
@@ -1014,7 +1016,7 @@ fun TempestTheme(content: @Composable () -&gt; Unit) {
           it before they exist:
         </p>
 
-        <pre><code>package com.example.tempest.domain.model
+        <pre><code>package com.carlospinan.tempest.atari.domain.model
 
 import androidx.compose.ui.geometry.Offset
 
@@ -1039,7 +1041,7 @@ data class WebShape(
         </p>
 
         <h3>Building a web shape is just trigonometry</h3>
-        <pre><code>package com.example.tempest.domain.engine
+        <pre><code>package com.carlospinan.tempest.atari.domain.engine
 
 object LevelFactory {
     fun circleWeb(sides: Int): WebShape {
@@ -1540,7 +1542,7 @@ if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
           this project has kept since <code>GameContract</code>'s "start minimal, grow as needed"
           rule in Chapter 1.
         </p>
-        <pre><code>package com.example.tempest.domain.model
+        <pre><code>package com.carlospinan.tempest.atari.domain.model
 
 /**
  * Depth convention: enemies use 0f=center..1f=rim, INCREASING as they climb toward
