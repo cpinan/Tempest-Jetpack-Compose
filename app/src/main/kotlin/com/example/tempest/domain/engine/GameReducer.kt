@@ -1,5 +1,6 @@
 package com.example.tempest.domain.engine
 
+import com.example.tempest.domain.model.Projectile
 import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
@@ -36,8 +37,45 @@ object GameReducer {
                 }
             }
 
-            is GameIntent.Tick ->
-                state.copy(frameCount = state.frameCount + 1) to emptyList()
+            is GameIntent.FireDown ->
+                state.copy(isFiring = true) to emptyList()
+
+            is GameIntent.FireUp ->
+                state.copy(isFiring = false) to emptyList()
+
+            is GameIntent.Tick -> {
+                val dtSec = if (state.lastFrameTimeNanos == 0L) {
+                    0f  // first-ever tick: no time has actually elapsed, don't apply a huge/bogus jump
+                } else {
+                    ((intent.frameTimeNanos - state.lastFrameTimeNanos) / 1_000_000_000f)
+                        .coerceIn(0f, 0.1f)  // clamp so e.g. resuming from background doesn't cause a spiral
+                }
+
+                // Move existing projectiles toward the center, despawn ones that arrived
+                val projectileSpeed = 3.33f  // depth units/sec -> full rim-to-center traverse in ~0.3s
+                val movedProjectiles = state.projectiles
+                    .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
+                    .filter { it.depth > 0f }
+
+                // Fire-rate-limited spawning
+                val fireRateSec = 0.15f  // ~6.7 shots/sec while held
+                var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
+                var projectiles = movedProjectiles
+                var nextId = state.nextProjectileId
+                if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
+                    projectiles = projectiles + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
+                    nextId += 1
+                    cooldown = fireRateSec
+                }
+
+                state.copy(
+                    frameCount = state.frameCount + 1,
+                    lastFrameTimeNanos = intent.frameTimeNanos,
+                    projectiles = projectiles,
+                    fireCooldownSec = cooldown,
+                    nextProjectileId = nextId,
+                ) to emptyList()
+            }
         }
     }
 }

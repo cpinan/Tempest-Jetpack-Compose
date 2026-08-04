@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.min
+import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 import com.example.tempest.presentation.uikit.TempestColors
 
@@ -17,6 +18,7 @@ import com.example.tempest.presentation.uikit.TempestColors
 fun TubeRenderer(
     web: WebShape,
     playerLane: Int = 0,
+    projectiles: List<Projectile> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
@@ -79,6 +81,18 @@ fun TubeRenderer(
             radius = 2f,
             center = screenCenter,
         )
+
+        // Draw projectiles
+        for (projectile in projectiles) {
+            if (projectile.lane in web.vertices.indices) {
+                val point = screenCenter + web.vertices[projectile.lane] * scale * projectile.depth
+                drawCircle(
+                    color = TempestColors.Green,
+                    radius = 6f,
+                    center = point,
+                )
+            }
+        }
 
         // Draw player marker at the current lane's rim vertex
         if (projectedVertices.isNotEmpty() && playerLane in projectedVertices.indices) {

@@ -37,6 +37,16 @@ android {
         compose = true
     }
 
+    lint {
+        // Lint's own MultipleAwaitPointerEventScopesDetector crashes (NoClassDefFoundError) on
+        // this AGP/Compose-UI version when analyzing awaitPointerEventScope-based press-and-hold
+        // gesture code (GameScreen.kt's fire button, Phase 5). This is a bug in the lint tool
+        // itself, not a finding about our code -- Android Lint's own crash output suggests this
+        // exact disable as the workaround. Revisit if/when the AGP/Compose BOM upgrades past the
+        // broken detector version.
+        disable += "MultipleAwaitPointerEventScopes"
+    }
+
     sourceSets {
         named("main") {
             kotlin.srcDirs("src/main/kotlin")

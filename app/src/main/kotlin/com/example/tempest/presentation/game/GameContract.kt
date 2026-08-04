@@ -1,10 +1,13 @@
 package com.example.tempest.presentation.game
 
+import com.example.tempest.domain.model.Projectile
 import com.example.tempest.domain.model.WebShape
 
 sealed interface GameIntent {
     data class StartGame(val startLevel: Int) : GameIntent
     data class Drag(val deltaAngleDeg: Float) : GameIntent
+    data object FireDown : GameIntent
+    data object FireUp : GameIntent
     data class Tick(val frameTimeNanos: Long) : GameIntent
 }
 
@@ -14,6 +17,11 @@ data class GameState(
     val web: WebShape = WebShape.EMPTY,
     val playerLane: Int = 0,
     val dragAccumulatorDeg: Float = 0f,
+    val isFiring: Boolean = false,
+    val projectiles: List<Projectile> = emptyList(),
+    val fireCooldownSec: Float = 0f,
+    val lastFrameTimeNanos: Long = 0L,
+    val nextProjectileId: Long = 0L,
 )
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }

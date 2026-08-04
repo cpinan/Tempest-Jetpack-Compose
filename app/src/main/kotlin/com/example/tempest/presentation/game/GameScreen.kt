@@ -1,17 +1,25 @@
 package com.example.tempest.presentation.game
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.tempest.presentation.uikit.TempestColors
+import kotlinx.coroutines.isActive
 
 @Composable
 fun GameScreen(
@@ -22,6 +30,16 @@ fun GameScreen(
 
     LaunchedEffect(startLevel) {
         viewModel.onIntent(GameIntent.StartGame(startLevel))
+    }
+
+    // Game loop: one Tick per Compose frame, synced to the display's frame clock (spec.md §11) —
+    // not a fixed delay(), so the reducer's dt computation reflects actual elapsed frame time.
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            withFrameNanos { frameTimeNanos ->
+                viewModel.onIntent(GameIntent.Tick(frameTimeNanos))
+            }
+        }
     }
 
     Box(
@@ -38,6 +56,7 @@ fun GameScreen(
         TubeRenderer(
             web = state.web,
             playerLane = state.playerLane,
+            projectiles = state.projectiles,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -46,9 +65,34 @@ fun GameScreen(
             Text("status: ${state.status}")
             Text("frameCount: ${state.frameCount}")
             Text("playerLane: ${state.playerLane}")
+            Text("projectiles: ${state.projectiles.size}")
             Button(onClick = { viewModel.onIntent(GameIntent.StartGame(startLevel)) }) {
                 Text("Start")
             }
+        }
+
+        // Fire button (bottom-right corner) — real press-and-hold, not a tap-to-toggle:
+        // fires while the finger is down, stops the instant it lifts, matching the arcade's
+        // "hold to fire" behavior (spec.md §7/§10).
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(32.dp)
+                .size(72.dp)
+                .background(TempestColors.Green, shape = CircleShape)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitFirstDown()
+                            viewModel.onIntent(GameIntent.FireDown)
+                            waitForUpOrCancellation()
+                            viewModel.onIntent(GameIntent.FireUp)
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("FIRE")
         }
     }
 }

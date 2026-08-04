@@ -332,8 +332,8 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:29%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">5 / 17 chapters written</div>
+      <div class="rail-meter"><span style="width:35%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">6 / 17 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -341,7 +341,7 @@
       <a class="nav-item" data-status="done" href="#phase-2"><span class="dot"></span><span><span class="num">02</span>Navigation shell + UI kit</span></a>
       <a class="nav-item" data-status="done" href="#phase-3"><span class="dot"></span><span><span class="num">03</span>Tube renderer</span></a>
       <a class="nav-item" data-status="done" href="#phase-4"><span class="dot"></span><span><span class="num">04</span>Player movement</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
+      <a class="nav-item" data-status="done" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
@@ -1332,11 +1332,190 @@ Box(
 
     <section class="phase" id="phase-5">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 05</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 05</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Shooting</h2>
         <p class="phase-goal">Fire-rate-limited projectiles traveling down the active lane.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 5.</div></div>
+
+      <div class="content-col">
+        <h3>The moment real time enters the reducer</h3>
+        <p>
+          Every chapter so far treated <code>Tick</code> as a trivial frame counter. This is the
+          chapter where that stops being true: projectile travel and fire-rate limiting both need
+          real elapsed time (<code>dt</code>), not just "one more frame happened." The reducer
+          computes it from consecutive <code>Tick</code> timestamps, exactly as spec.md §11
+          describes:
+        </p>
+
+        <pre><code>val dtSec = if (state.lastFrameTimeNanos == 0L) {
+    0f  // first-ever tick: nothing has actually elapsed, don't apply a bogus jump
+} else {
+    ((intent.frameTimeNanos - state.lastFrameTimeNanos) / 1_000_000_000f)
+        .coerceIn(0f, 0.1f)  // clamp -- resuming from background shouldn't cause a physics spiral
+}</code></pre>
+
+        <p>
+          Two guards, two real bugs avoided: without the first-tick check, the very first
+          <code>Tick</code> would compute <code>dt</code> against a <code>lastFrameTimeNanos</code>
+          of zero — some multi-second or multi-year "elapsed time" depending on when the device
+          booted — and everything currently in flight would jump to its end state instantly.
+          Without the clamp, backgrounding the app for a minute and returning would hand the
+          reducer a multi-second <code>dt</code> in one tick, which for anything speed-based is a
+          spiral: big <code>dt</code> → object moves way too far in one step → next frame's
+          collision/despawn logic sees something that skipped past where it should have been
+          caught.
+        </p>
+
+        <div class="callout spec-ref">
+          <span class="icon">SPEC §11</span>
+          <span>This chapter is also where the game loop described in spec.md §11 actually gets
+          wired up for the first time — see the gotcha below.</span>
+        </div>
+
+        <h3>Movement and spawning, both driven by the same <code>dt</code></h3>
+        <pre><code>val projectileSpeed = 3.33f  // depth units/sec -- full rim-to-center traverse in ~0.3s
+val movedProjectiles = state.projectiles
+    .map { it.copy(depth = it.depth - projectileSpeed * dtSec) }
+    .filter { it.depth > 0f }
+
+val fireRateSec = 0.15f  // ~6.7 shots/sec while held
+var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
+var projectiles = movedProjectiles
+if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
+    projectiles = projectiles + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
+    nextId += 1
+    cooldown = fireRateSec
+}</code></pre>
+        <p>
+          Notice the projectile-depth direction: <code>depth - speed * dt</code>, decreasing.
+          That's the <em>opposite</em> sign from how enemies will move in Chapter 6 — projectiles
+          travel rim→center (1f→0f), enemies will climb center→rim (0f→1f). Same normalized-depth
+          space, opposite direction, exactly as locked down in Chapter 3's <code>WebShape.kt</code>
+          doc comment. Get this backwards and projectiles would appear to fire away from the
+          player instead of toward the center.
+        </p>
+        <p>
+          <code>.map { }.filter { }</code> on an immutable <code>List&lt;Projectile&gt;</code> —
+          not a mutable collection mutated in place. Every phase so far has kept
+          <code>GameState</code>'s collections immutable, and this chapter is no exception, even
+          though "keep a running mutable list of active projectiles" would be the more obvious
+          instinct coming from imperative game-loop code. The reducer stays a pure function either
+          way; immutability is what makes it trivially testable with plain input/output assertions.
+        </p>
+
+        <h3>The game loop, finally wired for real</h3>
+        <p>
+          <strong>Every previous chapter's <code>frameCount</code> was a lie</strong> — nothing was
+          ever calling <code>onIntent(Tick(...))</code> from the running app. Every screenshot from
+          Chapters 1 through 4 that showed <code>frameCount: 0</code> was accurate, not stale: nothing
+          had ticked. It didn't matter yet, because nothing depended on real elapsed time. It matters
+          now:
+        </p>
+        <pre><code>LaunchedEffect(Unit) {
+    while (isActive) {
+        withFrameNanos { frameTimeNanos ->
+            viewModel.onIntent(GameIntent.Tick(frameTimeNanos))
+        }
+    }
+}</code></pre>
+        <p class="dim">
+          <code>withFrameNanos</code>, not <code>delay(16)</code> — it syncs to Compose's actual
+          frame clock rather than approximating 60fps with a fixed delay, so <code>dt</code>
+          reflects real frame timing (including on higher-refresh-rate displays) instead of drifting
+          against it. <code>isActive</code> here is <code>kotlinx.coroutines.isActive</code> on the
+          coroutine scope <code>LaunchedEffect</code> provides — easy to reach for the wrong
+          import, since Compose also has symbols with adjacent names.
+        </p>
+
+        <h3>Press-and-hold, not tap-to-toggle</h3>
+        <p>
+          The fire control needs to start firing the instant a finger goes down and stop the
+          instant it lifts — a plain <code>Modifier.clickable</code> only fires on a completed
+          tap, which is the wrong shape for "hold." The right primitive is a manual pointer-event
+          loop:
+        </p>
+        <pre><code>Modifier.pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitFirstDown()
+            viewModel.onIntent(GameIntent.FireDown)
+            waitForUpOrCancellation()
+            viewModel.onIntent(GameIntent.FireUp)
+        }
+    }
+}</code></pre>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>Caught in review, not in the original diff:</strong> the first pass at this
+          chapter implemented the fire button as a tap-to-toggle (tap once, fires forever; tap
+          again, stops) — a real UX deviation from spec.md's "hold to fire" behavior, routed
+          through an extra <code>remember { mutableStateOf(Boolean) }</code> and a second
+          <code>LaunchedEffect</code> just to translate a toggle into <code>FireDown</code>/
+          <code>FireUp</code>. It also used <code>delay(16)</code> for the game loop instead of
+          <code>withFrameNanos</code>. Both got rewritten to the versions above during review —
+          worth checking for when reading a diff that "technically fires projectiles": does it
+          fire the way the spec actually describes, or just fire <em>a</em> way?</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>A lint crash that looked like a code problem but wasn't.</strong>
+          <code>./gradlew build</code> started failing with a lint tool crash
+          (<code>NoClassDefFoundError</code> inside
+          <code>MultipleAwaitPointerEventScopesDetector</code>) the moment the
+          <code>awaitPointerEventScope</code> press-and-hold code above was added. That detector is
+          genuinely broken in this AGP/Compose-UI version's lint — not a finding about this
+          project's code. Android Lint's own crash output names the exact workaround:
+          <code>lint { disable += "MultipleAwaitPointerEventScopes" }</code> in
+          <code>app/build.gradle.kts</code>, which is what's actually there now, with a comment
+          explaining why. (The original diff had also added a <em>different</em>, incorrect lint
+          disable — <code>MutableCollectionMutableState</code> — to a file outside its authorized
+          scope, without diagnosing what was actually crashing. Reverted, then replaced with the
+          correct, explained one once the real cause was found.)</span>
+        </div>
+
+        <h3>Projecting a moving point along a lane</h3>
+        <p>
+          Same idea as projecting a rim vertex (Chapter 3), just scaled by depth instead of always
+          using the full radius:
+        </p>
+        <pre><code>val point = screenCenter + web.vertices[projectile.lane] * scale * projectile.depth</code></pre>
+        <p class="dim">
+          At <code>depth = 1f</code> this lands exactly on the rim vertex; at <code>depth = 0f</code>
+          it lands exactly on <code>screenCenter</code> — the same two endpoints Chapter 3's lane
+          lines already connect, just parameterized by how far along the projectile currently is.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Confirmed on-device: at rest, <code>projectiles: 0</code>. A ~600ms held press on
+          the fire button (simulated via a same-point <code>adb shell input swipe</code> with
+          duration, the standard way to fake a long-press from adb) produced
+          <code>projectiles: 2</code> with visible green dots at different points along the lane
+          between rim and center. ~1.5s later with no further input, <code>projectiles: 0</code>
+          again and firing had genuinely stopped (no runaway spawning after release) — the full
+          spawn → travel → despawn cycle, and press-and-hold release, both confirmed independently
+          of the passing test suite.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Holding the fire button spawns a steady stream of green bolts that travel from the
+              player's lane toward the center and disappear on arrival — confirmed via real
+              press-and-hold input, not just a tap.</li>
+            <li>Releasing the fire button actually stops new spawns (no toggle behavior).</li>
+            <li>All 14 reducer tests pass, including dt computation, fire-rate gating, movement,
+              despawn, and the first-tick guard.</li>
+            <li><code>./gradlew build</code> passes clean — including lint, with the one
+              tool-crash workaround explained inline in <code>build.gradle.kts</code>.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-6">
