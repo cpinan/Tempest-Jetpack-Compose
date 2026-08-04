@@ -38,6 +38,9 @@ class TempestNavHostTest {
 
     @Before
     fun setUp() {
+        // The Game destination runs an endless withFrameNanos loop, so Compose is never idle once
+        // it is on screen and any auto-advancing wait times out. The test owns the clock instead.
+        composeTestRule.mainClock.autoAdvance = false
         composeTestRule.setContent {
             navController = TestNavHostController(LocalContext.current)
             navController.navigatorProvider.addNavigator(ComposeNavigator())
@@ -47,11 +50,15 @@ class TempestNavHostTest {
         }
     }
 
+    /** Splash auto-advances after a 1.2s delay(); with a manual clock that is exact, not a race. */
+    private fun advanceToMenu() {
+        composeTestRule.mainClock.advanceTimeBy(1_500L)
+        composeTestRule.waitForIdle()
+    }
+
     @Test
     fun splashAutoAdvancesToMenuAndPopsSplashOffTheBackStack() {
-        composeTestRule.waitUntil(timeoutMillis = 3_000) {
-            navController.currentDestination.isRoute("Route.Menu")
-        }
+        advanceToMenu()
 
         assertTrue(navController.currentDestination.isRoute("Route.Menu"))
         assertTrue(
@@ -62,15 +69,10 @@ class TempestNavHostTest {
 
     @Test
     fun startTapNavigatesToGameWithTheSelectedStartLevel() {
-        composeTestRule.waitUntil(timeoutMillis = 3_000) {
-            navController.currentDestination.isRoute("Route.Menu")
-        }
+        advanceToMenu()
 
         composeTestRule.onNodeWithText("START").performClick()
-
-        composeTestRule.waitUntil(timeoutMillis = 3_000) {
-            navController.currentDestination.isRoute("Route.Game")
-        }
+        composeTestRule.mainClock.advanceTimeBy(600L)
 
         val gameEntry = navController.currentBackStackEntry!!
         val route: Route.Game = gameEntry.toRoute()
@@ -79,27 +81,16 @@ class TempestNavHostTest {
 
     @Test
     fun exitToMenuAfterGameOverPopsGameOffAndLeavesExactlyOneMenuEntry() {
-        composeTestRule.waitUntil(timeoutMillis = 3_000) {
-            navController.currentDestination.isRoute("Route.Menu")
-        }
+        advanceToMenu()
         composeTestRule.onNodeWithText("START").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 3_000) {
-            navController.currentDestination.isRoute("Route.Game")
-        }
+        composeTestRule.mainClock.advanceTimeBy(600L)
 
-        // No input at all: GameState's fresh defaults spawn the first Flipper on lane 0 (the
-        // player's own starting lane), so it climbs straight up and captures without needing to
-        // flip lanes -- a deterministic, fast path to GameOver (~1s spawn delay + ~3.3s climb),
-        // not a "hope something kills the player eventually" wait.
-        composeTestRule.waitUntil(timeoutMillis = 8_000) {
-            composeTestRule.onAllNodesWithText("GAME OVER").fetchSemanticsNodes().isNotEmpty()
-        }
+        // No input at all: fresh defaults spawn Flippers on the player's own starting lane, so they
+        // climb straight into it. Driving the clock makes this exact game time rather than a race.
+        repeat(30_000 / 16) { composeTestRule.mainClock.advanceTimeBy(16L) }
 
         composeTestRule.onNodeWithText("MENU").performClick()
-
-        composeTestRule.waitUntil(timeoutMillis = 3_000) {
-            navController.currentDestination.isRoute("Route.Menu")
-        }
+        composeTestRule.mainClock.advanceTimeBy(600L)
         val backStack = navController.currentBackStack.value
         assertTrue(
             "Game must be popped off entirely, not just left below Menu",
