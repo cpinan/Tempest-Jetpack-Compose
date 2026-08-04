@@ -1,5 +1,7 @@
 package com.example.tempest.presentation.game
 
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -44,6 +46,8 @@ fun GameScreen(
     viewModel: GameViewModel = viewModel(factory = GameViewModel.factory(LocalContext.current)),
 ) {
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val vibrator = remember { context.getSystemService(Vibrator::class.java) }
 
     LaunchedEffect(startLevel) {
         val highScoreAtStart = viewModel.highScoreRepository.highScore.first()
@@ -57,8 +61,22 @@ fun GameScreen(
             when (effect) {
                 is GameEffect.SaveHighScore -> viewModel.highScoreRepository.submitHighScore(effect.score, effect.initials)
                 GameEffect.RequestExitToMenu -> onExitToMenu()
-                GameEffect.ZapperFiredAll -> {} // audio wiring lands in Phase 13
-                GameEffect.ZapperFiredRandom -> {} // audio wiring lands in Phase 13
+                GameEffect.ZapperFiredAll -> {
+                    viewModel.soundEngine.play(SoundId.SuperzapperFull)
+                    vibrator?.vibrate(VibrationEffect.createOneShot(80L, VibrationEffect.DEFAULT_AMPLITUDE))
+                }
+                GameEffect.ZapperFiredRandom -> {
+                    viewModel.soundEngine.play(SoundId.SuperzapperRandom)
+                    vibrator?.vibrate(VibrationEffect.createOneShot(80L, VibrationEffect.DEFAULT_AMPLITUDE))
+                }
+                is GameEffect.PlaySound -> viewModel.soundEngine.play(effect.id)
+                is GameEffect.Vibrate -> {
+                    val durationMs = when (effect.pattern) {
+                        HapticPattern.Capture -> 200L
+                        HapticPattern.Zapper -> 80L
+                    }
+                    vibrator?.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+                }
             }
         }
     }

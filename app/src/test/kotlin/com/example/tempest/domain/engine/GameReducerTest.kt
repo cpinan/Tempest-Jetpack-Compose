@@ -10,6 +10,8 @@ import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
 import com.example.tempest.presentation.game.GameStatus
+import com.example.tempest.presentation.game.HapticPattern
+import com.example.tempest.presentation.game.SoundId
 import com.example.tempest.presentation.game.WARP_DURATION_SEC
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -1780,5 +1782,180 @@ class GameReducerTest {
 
         assertEquals(5f, result.tankerSpawnTimerSec, 0.001f)
         assertEquals(0, result.nextTankerSpawnLane)
+    }
+
+    // === Phase 13 Audio/Haptics Tests ===
+
+    @Test
+    fun `Firing a shot emits PlaySound(Fire) among the tick's effects`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            isFiring = true,
+            fireCooldownSec = 0f,
+            lastFrameTimeNanos = 1_000_000_000L,
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.Fire)))
+    }
+
+    @Test
+    fun `Destroying a Flipper via collision emits PlaySound(EnemyDestroyedFlipper)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 3, depth = 0.5f, flipCooldown = 1f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.EnemyDestroyedFlipper)))
+    }
+
+    @Test
+    fun `Destroying a Pulsar via collision emits PlaySound(EnemyDestroyedPulsar)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 3, depth = 0.5f, pulseState = PulsarPulseState.Idle, pulseTimer = 2f)),
+            projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.EnemyDestroyedPulsar)))
+    }
+
+    @Test
+    fun `Shooting a spike emits PlaySound(SpikeHit)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            projectiles = listOf(Projectile(id = 1, lane = 3, depth = 0.3f)),
+            spikes = mapOf(3 to 0.5f),
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.SpikeHit)))
+    }
+
+    @Test
+    fun `Warp completion emits exactly PlaySound(Warp)`() {
+        val initial = GameState(
+            status = GameStatus.Warping,
+            level = 1,
+            warpTimerSec = 0.01f,
+            lastFrameTimeNanos = 1_000_000_000L,
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(listOf(GameEffect.PlaySound(SoundId.Warp)), effects)
+    }
+
+    @Test
+    fun `Warp trigger (field cleared) emits PlaySound(LevelClear)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = emptyList(),
+            enemiesSpawnedThisLevel = 1,
+            enemySpawnTimerSec = 5f,
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.LevelClear)))
+    }
+
+    @Test
+    fun `A fatal capture emits PlayerCapture sound, Capture haptic, and GameOver sound`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 5, depth = 1f, flipCooldown = 1f)),
+            lives = 1,
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PlayerCapture)))
+        assertTrue(effects.contains(GameEffect.Vibrate(HapticPattern.Capture)))
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.GameOver)))
+    }
+
+    @Test
+    fun `A non-fatal capture emits PlayerCapture sound and Capture haptic but NOT GameOver`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            playerLane = 5,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 5, depth = 1f, flipCooldown = 1f)),
+            lives = 3,
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PlayerCapture)))
+        assertTrue(effects.contains(GameEffect.Vibrate(HapticPattern.Capture)))
+        assertEquals(false, effects.contains(GameEffect.PlaySound(SoundId.GameOver)))
+    }
+
+    @Test
+    fun `A lethal-spike Drag-death emits PlayerCapture sound and Capture haptic`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(1, 0.95f) },
+            lives = 3,
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PlayerCapture)))
+        assertTrue(effects.contains(GameEffect.Vibrate(HapticPattern.Capture)))
+    }
+
+    @Test
+    fun `A Pulsar transitioning Idle to Charging emits PlaySound(PulsarCharge)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 0.01f)),
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PulsarCharge)))
+    }
+
+    @Test
+    fun `A Fuseball jumping emits PlaySound(FuseballJump)`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 5, depth = 0.5f, jumpCooldown = 0f)),
+        )
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L, randomSeed = 0))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.FuseballJump)))
+    }
+
+    @Test
+    fun `ZapperPressed's own effects are unchanged by this phase -- still exactly ZapperFiredAll or ZapperFiredRandom`() {
+        val fullCharge = GameState(status = GameStatus.Playing, zapperCharges = 2)
+        val (_, effectsFull) = GameReducer.reduce(fullCharge, GameIntent.ZapperPressed(randomSeed = 0))
+        assertEquals(listOf(GameEffect.ZapperFiredAll), effectsFull)
+
+        val oneCharge = GameState(status = GameStatus.Playing, zapperCharges = 1, enemies = emptyList())
+        val (_, effectsOne) = GameReducer.reduce(oneCharge, GameIntent.ZapperPressed(randomSeed = 0))
+        assertEquals(listOf(GameEffect.ZapperFiredRandom), effectsOne)
     }
 }

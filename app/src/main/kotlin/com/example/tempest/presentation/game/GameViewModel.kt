@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.tempest.data.audio.SoundEngine
 import com.example.tempest.data.datastore.HighScoreDataStoreImpl
 import com.example.tempest.domain.engine.GameReducer
 import com.example.tempest.domain.repository.HighScoreRepository
@@ -14,7 +15,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
-class GameViewModel(val highScoreRepository: HighScoreRepository) : ViewModel() {
+class GameViewModel(
+    val highScoreRepository: HighScoreRepository,
+    val soundEngine: SoundEngine,
+) : ViewModel() {
     private val _state = MutableStateFlow(GameState())
     val state: StateFlow<GameState> = _state
 
@@ -29,13 +33,21 @@ class GameViewModel(val highScoreRepository: HighScoreRepository) : ViewModel() 
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        soundEngine.release()
+    }
+
     companion object {
         /** Manual constructor injection (spec.md §6 -- no Hilt). Constructs the DataStore-backed
          * repository from an Application context so the ViewModel itself never holds a short-lived
          * Activity reference. */
         fun factory(context: Context) = viewModelFactory {
             initializer {
-                GameViewModel(HighScoreDataStoreImpl(context.applicationContext))
+                GameViewModel(
+                    HighScoreDataStoreImpl(context.applicationContext),
+                    SoundEngine(),
+                )
             }
         }
     }

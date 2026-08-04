@@ -55,9 +55,38 @@ data class GameState(
 
 enum class GameStatus { Playing, Paused, Warping, GameOver }
 
+/** Every distinct sound cue in the game (spec.md §14). `SoundEngine` maps each of these to an
+ * actual tone/sample; the reducer only ever names *which* event happened, never how it sounds. */
+enum class SoundId {
+    Fire,
+    EnemyDestroyedFlipper,
+    EnemyDestroyedSpiker,
+    EnemyDestroyedFuseball,
+    EnemyDestroyedPulsar,
+    EnemyDestroyedTanker,
+    SpikeHit,
+    Warp,
+    SuperzapperFull,
+    SuperzapperRandom,
+    PulsarCharge,
+    FuseballJump,
+    LevelClear,
+    GameOver,
+    PlayerCapture,
+}
+
+/** Haptics are scoped narrower than sound (development_plan.md Phase 13): capture/death and
+ * zapper use only, not every sound event. */
+enum class HapticPattern {
+    Capture,
+    Zapper,
+}
+
 sealed interface GameEffect {
     data class SaveHighScore(val score: Int, val initials: String) : GameEffect
     data object RequestExitToMenu : GameEffect
     data object ZapperFiredAll : GameEffect
     data object ZapperFiredRandom : GameEffect
+    data class PlaySound(val id: SoundId) : GameEffect
+    data class Vibrate(val pattern: HapticPattern) : GameEffect
 }

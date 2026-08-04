@@ -8,6 +8,8 @@ import com.example.tempest.presentation.game.GameEffect
 import com.example.tempest.presentation.game.GameIntent
 import com.example.tempest.presentation.game.GameState
 import com.example.tempest.presentation.game.GameStatus
+import com.example.tempest.presentation.game.HapticPattern
+import com.example.tempest.presentation.game.SoundId
 import com.example.tempest.presentation.game.WARP_DURATION_SEC
 
 private const val FLIPPER_SPEED = 0.3f          // depth/sec -> ~3.3s center-to-rim climb
@@ -63,6 +65,16 @@ object GameReducer {
         is Enemy.Fuseball -> FUSEBALL_SCORE
         is Enemy.Pulsar -> PULSAR_SCORE
         is Enemy.Tanker -> TANKER_SCORE
+    }
+
+    /** Sound played when an enemy is destroyed (spec.md §14) -- same exhaustive per-type dispatch
+     * pattern as scoreFor(), extend both together when a new Enemy subtype is added. */
+    private fun soundFor(enemy: Enemy): SoundId = when (enemy) {
+        is Enemy.Flipper -> SoundId.EnemyDestroyedFlipper
+        is Enemy.Spiker -> SoundId.EnemyDestroyedSpiker
+        is Enemy.Fuseball -> SoundId.EnemyDestroyedFuseball
+        is Enemy.Pulsar -> SoundId.EnemyDestroyedPulsar
+        is Enemy.Tanker -> SoundId.EnemyDestroyedTanker
     }
 
     /** Tanker's cargo weighting by difficulty tier (spec.md §3/§9.2): tier 0 is always FLIPPERS;
@@ -158,13 +170,17 @@ object GameReducer {
                         var lives = state.lives
                         var status = state.status
                         var isNewHighScore = state.isNewHighScore
+                        val effects = mutableListOf<GameEffect>()
                         if (lane != state.playerLane) {
                             val spikeLength = state.spikes[lane] ?: 0f
                             if (spikeLength >= SPIKE_DEATH_THRESHOLD) {
                                 lives = (lives - 1).coerceAtLeast(0)
+                                effects += GameEffect.PlaySound(SoundId.PlayerCapture)
+                                effects += GameEffect.Vibrate(HapticPattern.Capture)
                                 if (lives <= 0) {
                                     status = GameStatus.GameOver
                                     isNewHighScore = state.score > state.highScoreAtStart
+                                    effects += GameEffect.PlaySound(SoundId.GameOver)
                                 }
                             }
                         }
@@ -175,7 +191,7 @@ object GameReducer {
                             lives = lives,
                             status = status,
                             isNewHighScore = isNewHighScore,
-                        ) to emptyList()
+                        ) to effects
                     }
                 }
             }
@@ -272,7 +288,7 @@ object GameReducer {
                                 zapperCharges = 2,
                                 lastFrameTimeNanos = intent.frameTimeNanos,
                                 frameCount = state.frameCount + 1,
-                            ) to emptyList()
+                            ) to listOf(GameEffect.PlaySound(SoundId.Warp))
                         }
                     }
 
@@ -292,13 +308,18 @@ object GameReducer {
                     // same variable exactly as before.
                     var nextEnemyId = state.nextEnemyId
 
+                    // Effects accumulated across the whole tick (spec.md §14) -- appended to at each
+                    // decision point below, same mutable-accumulator-inside-a-transform style already
+                    // used for scoreGain/destroyedProjectileIds elsewhere in this function.
+                    val tickEffects = mutableListOf<GameEffect>()
+
                     // 2. Move existing enemies: Flipper climbs toward rim (clamped at 1f), flips toward
                     //    player's lane once near the rim and off-cooldown; Spiker oscillates up/down its
                     //    lane, flipping direction at each end; Fuseball climbs steadily like Flipper but
-                    //    independently jumps to an adjacent lane on its own cooldown regardless of depth;
-                    //    Pulsar never moves, just cycles Idle -> Charging -> Discharging -> Idle, damaging
-                    //    the player exactly once per discharge; Tanker climbs slowly, never changes lane
-                    //    (spec.md §3).
+                    //    independently jumps to an adjacent lane on its own cooldown regardless of depth
+                    //    (each jump plays a sound); Pulsar never moves, just cycles
+                    //    Idle -> Charging (plays a sound) -> Discharging -> Idle, damaging the player
+                    //    exactly once per discharge; Tanker climbs slowly, never changes lane (spec.md §3).
                     var pulsarDischargeHitsThisTick = 0
                     val movedEnemies = state.enemies.map { enemy ->
                         when (enemy) {
@@ -332,6 +353,7 @@ object GameReducer {
                                         if (jumpForward) (enemy.lane + 1).coerceAtMost(laneCount - 1) else (enemy.lane - 1).coerceAtLeast(0)
                                     }
                                     newCooldown = FUSEBALL_JUMP_COOLDOWN_SEC
+                                    tickEffects += GameEffect.PlaySound(SoundId.FuseballJump)
                                 }
                                 enemy.copy(depth = newDepth, lane = newLane, jumpCooldown = newCooldown)
                             }
@@ -343,6 +365,7 @@ object GameReducer {
                                         PulsarPulseState.Idle -> {
                                             newState = PulsarPulseState.Charging
                                             newTimer = PULSAR_CHARGE_SEC
+                                            tickEffects += GameEffect.PlaySound(SoundId.PulsarCharge)
                                         }
                                         PulsarPulseState.Charging -> {
                                             newState = PulsarPulseState.Discharging
@@ -400,6 +423,7 @@ object GameReducer {
                         projectilesAfterSpawn = projectilesAfterSpawn + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
                         nextId += 1
                         cooldown = fireRateSec
+                        tickEffects += GameEffect.PlaySound(SoundId.Fire)
                     }
 
                     // 5. Enemy spawn (timer-driven, cycles spawn lane deterministically)
@@ -474,12 +498,13 @@ object GameReducer {
                     }
 
                     // 6. Collisions: projectile vs enemy, same lane, depth within tolerance -> both
-                    //    removed, +score (type-dependent, see scoreFor()). Each projectile can only
-                    //    destroy one enemy (track consumed projectile ids). A destroyed Tanker splits
-                    //    into 2 cargo enemies instead of just vanishing (spec.md §3) -- this is why this
-                    //    step is a plain loop instead of a `.filter { }`: filter can only remove
-                    //    elements, and a Tanker's destruction needs to remove it and add two others.
-                    //    Every other enemy type behaves exactly as before.
+                    //    removed, +score (type-dependent, see scoreFor()), +sound (soundFor()). Each
+                    //    projectile can only destroy one enemy (track consumed projectile ids). A
+                    //    destroyed Tanker splits into 2 cargo enemies instead of just vanishing
+                    //    (spec.md §3) -- this is why this step is a plain loop instead of a
+                    //    `.filter { }`: filter can only remove elements, and a Tanker's destruction
+                    //    needs to remove it and add two others. Every other enemy type's removal
+                    //    behavior is byte-identical to before.
                     val destroyedProjectileIds = mutableSetOf<Long>()
                     var scoreGain = 0
                     val survivingEnemies = mutableListOf<Enemy>()
@@ -491,6 +516,7 @@ object GameReducer {
                         if (hit != null) {
                             destroyedProjectileIds += hit.id
                             scoreGain += scoreFor(enemy)
+                            tickEffects += GameEffect.PlaySound(soundFor(enemy))
                             if (enemy is Enemy.Tanker) {
                                 survivingEnemies += splitTankerCargo(enemy, nextEnemyId)
                                 nextEnemyId += 2
@@ -514,6 +540,7 @@ object GameReducer {
                             spikesAfterShooting[projectile.lane] = (spikeLength - SPIKE_SEGMENT_LENGTH).coerceAtLeast(0f)
                             spikeScoreGain += SPIKE_SHOOT_SCORE
                             destroyedBySpikeIds += projectile.id
+                            tickEffects += GameEffect.PlaySound(SoundId.SpikeHit)
                         }
                     }
                     val finalProjectiles = survivingProjectiles.filter { it.id !in destroyedBySpikeIds }
@@ -525,8 +552,13 @@ object GameReducer {
                     //    -- rim contact within 1 lane, not just an exact match; Spiker and Tanker never
                     //    capture directly; Pulsar's discharge damage was already tallied above
                     //    (pulsarDischargeHitsThisTick) and is folded into `lives` here, but Pulsar
-                    //    itself is never removed by it.
+                    //    itself is never removed by it. Every life lost plays PlayerCapture + a Capture
+                    //    haptic; a fatal hit additionally plays GameOver.
                     var lives = state.lives - pulsarDischargeHitsThisTick
+                    repeat(pulsarDischargeHitsThisTick) {
+                        tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
+                        tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
+                    }
                     val enemiesAfterCapture = survivingEnemies.filter { enemy ->
                         val captured = when (enemy) {
                             is Enemy.Flipper -> enemy.depth >= 1f && enemy.lane == state.playerLane
@@ -536,12 +568,19 @@ object GameReducer {
                             is Enemy.Pulsar -> false
                             is Enemy.Tanker -> false
                         }
-                        if (captured) lives -= 1
+                        if (captured) {
+                            lives -= 1
+                            tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
+                            tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
+                        }
                         !captured
                     }
                     lives = lives.coerceAtLeast(0)  // clamp to 0
                     val newStatus = if (lives <= 0) GameStatus.GameOver else state.status
                     var isNewHighScore = if (lives <= 0) finalScore > state.highScoreAtStart else state.isNewHighScore
+                    if (lives <= 0) {
+                        tickEffects += GameEffect.PlaySound(SoundId.GameOver)
+                    }
 
                     // 9. Warp trigger: once at least one enemy has spawned this level and the field is
                     //    empty, begin the warp. Spike-on-warp check (spec.md §12 step 3): if the
@@ -549,7 +588,9 @@ object GameReducer {
                     //    apply the same one-life penalty as a lethal Drag transition (GameOver takes
                     //    precedence over Warping if this brings lives to 0). The level still warps in
                     //    the surviving-lives case -- our simplified single-timer model has no separate
-                    //    "retry", the life cost IS the retry cost.
+                    //    "retry", the life cost IS the retry cost. Clearing the field plays LevelClear;
+                    //    the Warp sound itself plays later, when the warp actually completes (see the
+                    //    GameStatus.Warping branch above).
                     var finalStatus = newStatus
                     var finalLives = lives
                     var warpTimer = 0f
@@ -557,13 +598,17 @@ object GameReducer {
                         val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
                         if (currentLaneSpike >= SPIKE_DEATH_THRESHOLD) {
                             finalLives = (finalLives - 1).coerceAtLeast(0)
+                            tickEffects += GameEffect.PlaySound(SoundId.PlayerCapture)
+                            tickEffects += GameEffect.Vibrate(HapticPattern.Capture)
                         }
                         if (finalLives <= 0) {
                             finalStatus = GameStatus.GameOver
                             isNewHighScore = finalScore > state.highScoreAtStart
+                            tickEffects += GameEffect.PlaySound(SoundId.GameOver)
                         } else {
                             finalStatus = GameStatus.Warping
                             warpTimer = WARP_DURATION_SEC
+                            tickEffects += GameEffect.PlaySound(SoundId.LevelClear)
                         }
                     }
 
@@ -592,7 +637,7 @@ object GameReducer {
                         spikes = spikesAfterShooting.toMap(),
                         enemiesSpawnedThisLevel = enemiesSpawnedThisLevel,
                         warpTimerSec = warpTimer,
-                    ) to emptyList()
+                    ) to tickEffects.toList()
                     }
                 }
             }
