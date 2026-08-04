@@ -352,7 +352,7 @@
       <a class="nav-item" data-status="done" href="#phase-13"><span class="dot"></span><span><span class="num">13</span>Audio + haptics</span></a>
       <a class="nav-item" data-status="done" href="#phase-14"><span class="dot"></span><span><span class="num">14</span>Polish pass</span></a>
       <a class="nav-item" data-status="done" href="#phase-15"><span class="dot"></span><span><span class="num">15</span>Perspective, shapes &amp; controls</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>Stretch goals</span></a>
+      <a class="nav-item" data-status="done" href="#phase-16"><span class="dot"></span><span><span class="num">16</span>The tube shoots back</span></a>
     </div>
 
     <div class="sidebar-foot">
@@ -3161,12 +3161,181 @@ fun isInvisibleLevel(level: Int): Boolean = paletteIndexFor(level) == 4</code></
 
     <section class="phase" id="phase-16">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 16</span><span class="status-chip upcoming">upcoming</span></div>
-        <h2>Stretch goals</h2>
-        <p class="phase-goal">Invisible levels, infinite random shapes, controller input, and
-          whatever else gets picked up à la carte.</p>
+        <div class="phase-eyebrow">
+          <span>Chapter 16</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>The tube shoots back</h2>
+        <p class="phase-goal">Reading a disassembly to find the mechanics we'd silently invented,
+          and the three things that only turned up once the instrumented tests were actually run.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 16.</div></div>
+
+      <div class="content-col">
+        <h3>Comparing against a reference, and what a reference is worth</h3>
+        <p>
+          Two open-source Tempest implementations were compared against ours. One turned out to be a
+          Flippers-only toy with no superzapper — worth saying plainly rather than mining for
+          findings that aren't there. The other, <code>mwenge/tempest2k</code>, is a ~24,000-line
+          commented 68000 disassembly, and it is the real source.
+        </p>
+        <p class="dim">
+          One caveat had to travel with every finding: that disassembly is <em>Tempest 2000</em>
+          (1994), not the 1981 ROM. It contains classic-mode code paths, so its <em>behaviour</em>
+          is good evidence, but its <em>numbers</em> are T2K-tuned. Behaviour was adopted; tuning
+          constants were not. A reference you can't date is a reference you'll copy the wrong parts
+          of.
+        </p>
+
+        <h3>The biggest omission: enemies never shot at us</h3>
+        <p>
+          Eleven chapters of enemies, and not one of them could fire. Adding it needed a second
+          projectile type, and the interesting part is which direction it travels:
+        </p>
+        <pre><code>/** Enemy bullets use the same sense as enemies -- 0f=center..1f=rim, INCREASING as they
+ *  travel toward the player -- the exact opposite of the player's own Projectile. */
+data class EnemyBullet(val id: Long, val lane: Int, val depth: Float)</code></pre>
+        <p>
+          That opposition is the whole design: a player shot and an enemy shot on the same lane
+          close on each other, and either can destroy the other. Incoming fire becomes something to
+          <em>answer</em>, not only dodge.
+        </p>
+        <p>
+          What makes it playable rather than a bullet storm is the set of constraints, all lifted
+          from the reference: <strong>one shared fire timer for the entire enemy side</strong> (not
+          a per-enemy cooldown, so volume doesn't scale with enemy count), Flippers and Spikers
+          only, never from the near 38% of the tube — point-blank fire is undodgeable — and a
+          concurrency cap of <code>min(3, level / 8) + 1</code>.
+        </p>
+        <p>
+          One deliberate deviation, flagged rather than buried: the reference lets enemies fire from
+          level 1. Playing that build ended at score 0 in about six seconds. Every other threat in
+          this project is introduced by level, so fire is too:
+        </p>
+        <pre><code>/** Enemies hold their fire for the first couple of levels. An unarmed opening level is
+ *  what makes the controls learnable before the tube starts shooting back. */
+private const val ENEMY_FIRE_INTRO_LEVEL = 3</code></pre>
+
+        <h3>The warp was a cutscene; it should have been the hardest part of the level</h3>
+        <p>
+          Since Chapter 8 the warp had been a timer counting down to a level swap. The reference
+          shows what it should be: you <strong>dive down the tube</strong> keeping full lane control,
+          and every hazard is disabled <em>except spikes</em>. That's what makes "avoid the spikes"
+          an instruction rather than decoration.
+        </p>
+        <p>
+          Two changes made it real. First, steering had been explicitly blocked during
+          <code>Warping</code> — that guard was inverted to block only <code>GameOver</code> and
+          <code>Paused</code>. Second, the collision is a crossing test, not a proximity test:
+        </p>
+        <pre><code>val spikeHere = state.spikes[state.playerLane] ?: 0f
+val struck = spikeHere &gt; 0f &&
+    divedDepth &lt;= spikeHere &amp;&amp; state.warpPlayerDepth &gt; spikeHere</code></pre>
+        <p>
+          Reading both the new depth and the previous one means the player is struck on the frame
+          they <em>descend into</em> the spike's tip, exactly once, regardless of frame rate — the
+          same edge-triggering discipline Chapter 11's Pulsar needed.
+        </p>
+        <p class="dim">
+          This also let a genuinely bad rule be deleted. The old code checked for a lethal spike at
+          the instant the field cleared and took a life immediately, with no possible response. Four
+          tests encoded that rule and were rewritten, not repaired — when behaviour legitimately
+          changes, the <em>expectation</em> is what's wrong.
+        </p>
+
+        <h3>Three enemies that were subtly the wrong creature</h3>
+        <ul>
+          <li><strong>Flippers wove up the tube at you.</strong> They shouldn't: they climb their
+            lane without deviating and only start flipping <em>once they reach the rim</em>. They
+            arrive, then work along the rim. They're also invulnerable mid-flip — drawn dimmed, so
+            a shot passing through is visibly explained rather than discovered by missing.</li>
+          <li><strong>Fuseballs could just be shot.</strong> They ride the <em>boundary</em> between
+            lanes and are untouchable while they do; only the middle 60% of a crossing is a window.
+            Rendered faint on a rail and bright mid-crossing, so the window is legible.</li>
+          <li><strong>Pulsars sat still on private timers.</strong> They climb, and they now take
+            their state from a single shared clock in <code>GameState</code> instead of one timer
+            each — so they flash in unison rather than drifting apart by spawn time. A lane of
+            independently-phased Pulsars is unreadable.</li>
+        </ul>
+        <p class="dim">
+          One finding needed no work at all: spikes were already absorbing shots. Worth checking
+          before writing code, and worth reporting as "already correct" rather than quietly
+          claiming it.
+        </p>
+
+        <h3>Written tests aren't tests until they've run</h3>
+        <p>
+          Two instrumented test classes had been written, compiled, and never executed. Running them
+          found three problems, none of which any JVM test could have caught.
+        </p>
+        <p>
+          <strong>They were already stale.</strong> <code>GameScreenTest</code> still asserted the
+          drag-anywhere legend, which stopped existing when steering became a joystick. A UI test's
+          strings are a coupling to the UI, not documentation of it.
+        </p>
+        <p>
+          <strong>Espresso couldn't run on the device at all.</strong> espresso-core 3.6.1 reflects
+          on <code>InputManager.getInstance()</code>, removed in newer Android, so all eight tests
+          died before reaching an assertion. That is an infrastructure failure wearing an
+          assertion-failure costume, and reading the actual message rather than the summary is what
+          separated the two.
+        </p>
+        <p>
+          <strong>And the screen can never be idle.</strong> The game loop is
+          <code>while (isActive) { withFrameNanos { … } }</code>, so there is always a frame pending
+          and Compose's auto-advancing clock never reaches idle — every waiting assertion timed out
+          with <code>ComposeNotIdleException</code>. The fix is to take the clock away from it:
+        </p>
+        <pre><code>composeTestRule.mainClock.autoAdvance = false
+// …then advance deliberately:
+repeat(30_000 / 16) { composeTestRule.mainClock.advanceTimeBy(16L) }</code></pre>
+        <p>
+          This is the rare fix that's better than the thing it replaced. The game-over path is now
+          an exact thirty seconds of <em>game</em> time rather than a hopeful wall-clock timeout, so
+          it can't flake on a slow device.
+        </p>
+
+        <h3>A test that passed for the wrong reason</h3>
+        <p>
+          One nav test asserted <code>assertEquals(1, route.startLevel)</code> with the comment
+          "fresh app data". It passed initially and failed later, because the SkillStep level lives
+          in DataStore and survives between runs — the test was really asserting leftover device
+          state. The first fix deleted the DataStore file in <code>@Before</code>; it passed once,
+          then failed again, because DataStore caches in memory and can rewrite the file underneath
+          you. The fix that holds asserts the <em>contract</em> instead:
+        </p>
+        <pre><code>val shownLevel = composeTestRule.onNodeWithText("SKILLSTEP LEVEL:", substring = true)
+    .fetchSemanticsNode().config[SemanticsProperties.Text].first().text
+    .substringAfterLast(' ').toInt()
+// …
+assertEquals(shownLevel, route.startLevel)   // Game gets what the Menu was showing</code></pre>
+        <p class="dim">
+          "Does Game receive the level the Menu displayed" is the thing worth guaranteeing. "Is that
+          level 1" was never the contract — it was an accident of whatever had been played last.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>149 JVM tests and 8 instrumented tests green on a physical Pixel 10 Pro XL. Nine
+          reducer tests encoding the previous enemy behaviour were rewritten against the new rules,
+          and four more were rewritten for the warp dive. On-device play confirmed enemy fire
+          appears from level 3, the dive is steerable, and Flipper/Fuseball invulnerability states
+          are visually distinguishable. Difficulty balance is explicitly <em>not</em> claimed as
+          verified: the enemy-fire introduction level was tuned from a single observation of a
+          stationary player dying, not from a real play session.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Enemies can fire, under constraints that keep it dodgeable, and the player can shoot
+              their shots down.</li>
+            <li>The warp is played rather than watched, with spikes as the sole hazard.</li>
+            <li>Flipper, Fuseball and Pulsar behave as the reference describes, with their
+              invulnerability states legible on screen.</li>
+            <li>The instrumented tests have actually been executed, not merely compiled.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
   </main>
