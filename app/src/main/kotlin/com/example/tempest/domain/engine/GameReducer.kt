@@ -59,6 +59,26 @@ private const val ENEMY_BULLET_COLLISION_TOLERANCE = 0.10f
  * level 1, but this project introduces every other threat by level, and an unarmed opening level
  * is what makes the controls learnable before the tube starts shooting back. */
 private const val ENEMY_FIRE_INTRO_LEVEL = 3
+/** How long a Flipper spends crossing between lanes, invulnerable throughout. */
+private const val FLIP_DURATION_SEC = 0.22f
+/** How long a Fuseball spends crossing between lane rails. */
+private const val FUSEBALL_CROSS_DURATION_SEC = 0.45f
+/** Fuseballs can only be shot during the middle 60% of a crossing. */
+private const val FUSEBALL_VULNERABLE_FROM = 0.2f
+private const val FUSEBALL_VULNERABLE_TO = 0.8f
+/** Pulsars climb rather than sitting at a fixed depth. */
+private const val PULSAR_SPEED = 0.09f
+/** Enemy speeds ramp with difficulty tier instead of staying flat forever. */
+private fun speedScaleFor(level: Int): Float =
+    1f + 0.15f * LevelFactory.difficultyTierFor(level).coerceAtMost(4)
+
+/** True while a Flipper is mid-flip or a Fuseball is riding a rail -- both are untouchable then. */
+private fun isInvulnerable(enemy: Enemy): Boolean = when (enemy) {
+    is Enemy.Flipper -> enemy.flipRemaining > 0f
+    is Enemy.Fuseball ->
+        enemy.crossProgress < FUSEBALL_VULNERABLE_FROM || enemy.crossProgress > FUSEBALL_VULNERABLE_TO
+    else -> false
+}
 
 /** Concurrent enemy shots allowed, rising with level and hard-capped. */
 private fun maxEnemyBulletsFor(level: Int): Int = minOf(3, level / 8) + 1
@@ -469,32 +489,75 @@ object GameReducer {
                     //    (each jump plays a sound); Pulsar never moves, just cycles
                     //    Idle -> Charging (plays a sound) -> Discharging -> Idle, damaging the player
                     //    exactly once per discharge; Tanker climbs slowly, never changes lane (spec.md §3).
+                    val speedScale = speedScaleFor(state.level)
+
+                    // One shared pulse clock for every Pulsar. Advancing it here (rather than per
+                    // enemy) is what keeps them synchronised, and makes "did the pulse just turn
+                    // lethal this tick" a single edge to detect instead of one per enemy.
+                    val pulseCycle = PULSAR_IDLE_SEC + PULSAR_CHARGE_SEC + PULSAR_DISCHARGE_SEC
+                    val prevPhase = state.pulsarPhaseSec.mod(pulseCycle)
+                    val pulsarPhase = (state.pulsarPhaseSec + dtSec).mod(pulseCycle)
+                    fun phaseStateAt(t: Float): PulsarPulseState = when {
+                        t < PULSAR_IDLE_SEC -> PulsarPulseState.Idle
+                        t < PULSAR_IDLE_SEC + PULSAR_CHARGE_SEC -> PulsarPulseState.Charging
+                        else -> PulsarPulseState.Discharging
+                    }
+                    val pulsarPhaseState = phaseStateAt(pulsarPhase)
+                    val pulsarPhaseRemaining = when (pulsarPhaseState) {
+                        PulsarPulseState.Idle -> PULSAR_IDLE_SEC - pulsarPhase
+                        PulsarPulseState.Charging -> PULSAR_IDLE_SEC + PULSAR_CHARGE_SEC - pulsarPhase
+                        PulsarPulseState.Discharging -> pulseCycle - pulsarPhase
+                    }
+                    val prevPhaseState = phaseStateAt(prevPhase)
+                    // Edge-triggered: damage lands once, on the tick the discharge begins.
+                    val pulsarBecameLethal = prevPhaseState != PulsarPulseState.Discharging &&
+                        pulsarPhaseState == PulsarPulseState.Discharging
+                    if (prevPhaseState != PulsarPulseState.Charging &&
+                        pulsarPhaseState == PulsarPulseState.Charging &&
+                        state.enemies.any { it is Enemy.Pulsar }
+                    ) {
+                        tickEffects += GameEffect.PlaySound(SoundId.PulsarCharge)
+                    }
+
                     var pulsarDischargeHitsThisTick = 0
                     val movedEnemies = state.enemies.map { enemy ->
                         when (enemy) {
                             is Enemy.Flipper -> {
-                                val newDepth = (enemy.depth + FLIPPER_SPEED * dtSec).coerceAtMost(1f)
+                                val newDepth = (enemy.depth + FLIPPER_SPEED * speedScale * dtSec).coerceAtMost(1f)
                                 var newLane = enemy.lane
                                 var newCooldown = enemy.flipCooldown - dtSec
-                                if (newDepth >= FLIP_THRESHOLD_DEPTH && newCooldown <= 0f &&
-                                    newLane != state.playerLane && laneCount > 0) {
+                                var flipRemaining = (enemy.flipRemaining - dtSec).coerceAtLeast(0f)
+                                // Flips happen AT the rim only: a Flipper climbs its lane without
+                                // deviating, then works along the rim toward the player.
+                                if (newDepth >= 1f && flipRemaining <= 0f && newCooldown <= 0f &&
+                                    newLane != state.playerLane && laneCount > 0
+                                ) {
                                     newLane = stepTowardPlayer(newLane, state.playerLane, laneCount)
                                     newCooldown = FLIP_COOLDOWN_SEC
+                                    flipRemaining = FLIP_DURATION_SEC
                                 }
-                                enemy.copy(depth = newDepth, lane = newLane, flipCooldown = newCooldown)
+                                enemy.copy(
+                                    depth = newDepth, lane = newLane,
+                                    flipCooldown = newCooldown, flipRemaining = flipRemaining,
+                                )
                             }
                             is Enemy.Spiker -> {
-                                var newDepth = enemy.depth + SPIKER_SPEED * enemy.direction * dtSec
+                                var newDepth = enemy.depth + SPIKER_SPEED * speedScale * enemy.direction * dtSec
                                 var newDirection = enemy.direction
                                 if (newDepth >= 1f) { newDepth = 1f; newDirection = -1 }
                                 if (newDepth <= 0f) { newDepth = 0f; newDirection = 1 }
                                 enemy.copy(depth = newDepth, direction = newDirection)
                             }
                             is Enemy.Fuseball -> {
-                                val newDepth = (enemy.depth + FUSEBALL_SPEED * dtSec).coerceAtMost(1f)
+                                val newDepth = (enemy.depth + FUSEBALL_SPEED * speedScale * dtSec).coerceAtMost(1f)
                                 var newLane = enemy.lane
                                 var newCooldown = enemy.jumpCooldown - dtSec
-                                if (newCooldown <= 0f && laneCount > 0) {
+                                var cross = enemy.crossProgress
+                                if (cross > 0f) {
+                                    // Mid-crossing: advance, and land back on a rail when done.
+                                    cross += dtSec / FUSEBALL_CROSS_DURATION_SEC
+                                    if (cross >= 1f) cross = 0f
+                                } else if (newCooldown <= 0f && laneCount > 0) {
                                     val jumpForward = (intent.randomSeed + enemy.id.toInt()).mod(2) == 0
                                     newLane = if (state.web.closed) {
                                         if (jumpForward) (enemy.lane + 1).mod(laneCount) else (enemy.lane - 1).mod(laneCount)
@@ -502,35 +565,30 @@ object GameReducer {
                                         if (jumpForward) (enemy.lane + 1).coerceAtMost(laneCount - 1) else (enemy.lane - 1).coerceAtLeast(0)
                                     }
                                     newCooldown = FUSEBALL_JUMP_COOLDOWN_SEC
+                                    cross = 0.0001f  // begin a crossing; vulnerability opens mid-way
                                     tickEffects += GameEffect.PlaySound(SoundId.FuseballJump)
                                 }
-                                enemy.copy(depth = newDepth, lane = newLane, jumpCooldown = newCooldown)
+                                enemy.copy(
+                                    depth = newDepth, lane = newLane,
+                                    jumpCooldown = newCooldown, crossProgress = cross,
+                                )
                             }
                             is Enemy.Pulsar -> {
-                                var newTimer = enemy.pulseTimer - dtSec
-                                var newState = enemy.pulseState
-                                if (newTimer <= 0f) {
-                                    when (enemy.pulseState) {
-                                        PulsarPulseState.Idle -> {
-                                            newState = PulsarPulseState.Charging
-                                            newTimer = PULSAR_CHARGE_SEC
-                                            tickEffects += GameEffect.PlaySound(SoundId.PulsarCharge)
-                                        }
-                                        PulsarPulseState.Charging -> {
-                                            newState = PulsarPulseState.Discharging
-                                            newTimer = PULSAR_DISCHARGE_SEC
-                                            if (enemy.lane == state.playerLane) pulsarDischargeHitsThisTick += 1
-                                        }
-                                        PulsarPulseState.Discharging -> {
-                                            newState = PulsarPulseState.Idle
-                                            newTimer = PULSAR_IDLE_SEC
-                                        }
-                                    }
+                                // Climbs like everything else, and takes its pulse state from the
+                                // single shared clock rather than its own timer, so every Pulsar on
+                                // the field flashes together.
+                                val newDepth = (enemy.depth + PULSAR_SPEED * speedScale * dtSec).coerceAtMost(1f)
+                                if (pulsarBecameLethal && enemy.lane == state.playerLane) {
+                                    pulsarDischargeHitsThisTick += 1
                                 }
-                                enemy.copy(pulseState = newState, pulseTimer = newTimer)
+                                enemy.copy(
+                                    depth = newDepth,
+                                    pulseState = pulsarPhaseState,
+                                    pulseTimer = pulsarPhaseRemaining,
+                                )
                             }
                             is Enemy.Tanker -> {
-                                val newDepth = (enemy.depth + TANKER_SPEED * dtSec).coerceAtMost(1f)
+                                val newDepth = (enemy.depth + TANKER_SPEED * speedScale * dtSec).coerceAtMost(1f)
                                 enemy.copy(depth = newDepth)
                             }
                         }
@@ -596,7 +654,8 @@ object GameReducer {
                     var spikerSpawnTimer = state.spikerSpawnTimerSec - dtSec
                     var nextSpikerSpawnLane = state.nextSpikerSpawnLane
                     if (spikerSpawnTimer <= 0f && laneCount > 0 && waveEnemiesRemaining > 0 &&
-                        state.level >= SPIKER_INTRO_LEVEL) {
+                        state.level >= SPIKER_INTRO_LEVEL &&
+                        enemiesAfterSpawn.none { it is Enemy.Spiker }) {
                         enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Spiker(
                             id = nextEnemyId, lane = nextSpikerSpawnLane, depth = 0f, direction = 1,
                         )
@@ -708,7 +767,7 @@ object GameReducer {
                     var scoreGain = 0
                     val survivingEnemies = mutableListOf<Enemy>()
                     for (enemy in enemiesAfterSpawn) {
-                        val hit = projectilesAfterSpawn.firstOrNull { p ->
+                        val hit = if (isInvulnerable(enemy)) null else projectilesAfterSpawn.firstOrNull { p ->
                             p.id !in destroyedProjectileIds && p.lane == enemy.lane &&
                                 kotlin.math.abs(p.depth - enemy.depth) < COLLISION_TOLERANCE
                         }
@@ -855,6 +914,7 @@ object GameReducer {
                         enemyBullets = survivingEnemyBullets,
                         nextEnemyBulletId = nextBulletId,
                         enemyFireTimerSec = enemyFireTimer,
+                        pulsarPhaseSec = pulsarPhase,
                         warpTimerSec = warpTimer,
                     ) to tickEffects.toList()
                     }

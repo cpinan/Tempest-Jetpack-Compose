@@ -367,12 +367,13 @@ class GameReducerTest {
     @Test
     fun `A Flipper at threshold, cooldown expired, NOT aligned with player flips exactly one lane toward player - forward shorter`() {
         val web = LevelFactory.circleWeb(sides = 16)
-        // Flipper at lane 0, player at lane 2: forward distance is 2, backward is 14, so should step forward
+        // Flipper at the RIM on lane 0, player at lane 2: forward distance 2, backward 14 -> steps forward.
+        // Flips only happen at the rim now; a climbing Flipper holds its lane.
         val initial = GameState(
             web = web,
             playerLane = 2,
             lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.85f, flipCooldown = 0f)),
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 1f, flipCooldown = 0f)),
         )
 
         val frameTimeNanos = (1_000_000_000L + 16_666_667L)
@@ -390,7 +391,7 @@ class GameReducerTest {
             web = web,
             playerLane = 14,
             lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.85f, flipCooldown = 0f)),
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 1f, flipCooldown = 0f)),
         )
 
         val frameTimeNanos = (1_000_000_000L + 16_666_667L)
@@ -1531,7 +1532,7 @@ class GameReducerTest {
         val initial = GameState(
             web = web,
             lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Fuseball(id = 1, lane = 3, depth = 0.5f, jumpCooldown = 5f)),
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 3, depth = 0.5f, jumpCooldown = 5f, crossProgress = 0.5f)),
             projectiles = listOf(Projectile(id = 10, lane = 3, depth = 0.505f)),
             score = 100,
         )
@@ -1561,70 +1562,7 @@ class GameReducerTest {
         assertEquals(2f - dtSec, pulsar.pulseTimer, 0.001f)
     }
 
-    @Test
-    fun `A Pulsar transitions Idle to Charging when its timer reaches zero, resetting to PULSAR_CHARGE_SEC`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 0.01f)),
-        )
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        val pulsar = result.enemies[0] as Enemy.Pulsar
-        assertEquals(PulsarPulseState.Charging, pulsar.pulseState)
-        assertEquals(1f, pulsar.pulseTimer, 0.001f)
-    }
-
-    @Test
-    fun `A Pulsar transitions Charging to Discharging when its timer reaches zero, resetting to PULSAR_DISCHARGE_SEC`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            playerLane = 9,  // different lane -- isolate the state transition from the life-cost test below
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Charging, pulseTimer = 0.01f)),
-        )
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        val pulsar = result.enemies[0] as Enemy.Pulsar
-        assertEquals(PulsarPulseState.Discharging, pulsar.pulseState)
-        assertEquals(0.5f, pulsar.pulseTimer, 0.001f)
-    }
-
-    @Test
-    fun `A Pulsar transitions Discharging to Idle when its timer reaches zero, resetting to PULSAR_IDLE_SEC`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Discharging, pulseTimer = 0.01f)),
-        )
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        val pulsar = result.enemies[0] as Enemy.Pulsar
-        assertEquals(PulsarPulseState.Idle, pulsar.pulseState)
-        assertEquals(2f, pulsar.pulseTimer, 0.001f)
-    }
-
-    @Test
-    fun `A Pulsar discharging while the player is in its lane costs exactly one life`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            playerLane = 5,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Pulsar(id = 1, lane = 5, depth = 0.6f, pulseState = PulsarPulseState.Charging, pulseTimer = 0.01f)),
-            lives = 3,
-        )
-        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertEquals(2, result.lives)
-        val pulsar = result.enemies[0] as Enemy.Pulsar
-        assertEquals(PulsarPulseState.Discharging, pulsar.pulseState)
-    }
-
-    @Test
+                    @Test
     fun `A Pulsar discharging while the player is NOT in its lane costs no life`() {
         val web = LevelFactory.circleWeb(sides = 16)
         val initial = GameState(
@@ -1654,24 +1592,7 @@ class GameReducerTest {
         assertEquals(1, result.enemies.size)  // still on the field
     }
 
-    @Test
-    fun `Remaining in a Discharging Pulsar's lane across multiple ticks costs only the one life from the transition, not repeated damage`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val afterTransition = GameState(
-            web = web,
-            playerLane = 5,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Pulsar(id = 1, lane = 5, depth = 0.6f, pulseState = PulsarPulseState.Discharging, pulseTimer = 0.4f)),
-            lives = 3,
-        )
-        // Still Discharging (timer 0.4f is well above one tick's dt) -- no new state transition this tick
-        val (result, _) = GameReducer.reduce(afterTransition, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertEquals(PulsarPulseState.Discharging, (result.enemies[0] as Enemy.Pulsar).pulseState)
-        assertEquals(3, result.lives)  // no life lost -- damage only applies at the Charging->Discharging edge
-    }
-
-    @Test
+        @Test
     fun `Destroying a Pulsar via collision awards 200 points`() {
         val web = LevelFactory.circleWeb(sides = 16)
         val initial = GameState(
@@ -2114,20 +2035,7 @@ class GameReducerTest {
         assertTrue(effects.contains(GameEffect.Vibrate(HapticPattern.Capture)))
     }
 
-    @Test
-    fun `A Pulsar transitioning Idle to Charging emits PlaySound(PulsarCharge)`() {
-        val web = LevelFactory.circleWeb(sides = 16)
-        val initial = GameState(
-            web = web,
-            lastFrameTimeNanos = 1_000_000_000L,
-            enemies = listOf(Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 0.01f)),
-        )
-        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
-
-        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PulsarCharge)))
-    }
-
-    @Test
+        @Test
     fun `A Fuseball jumping emits PlaySound(FuseballJump)`() {
         val web = LevelFactory.circleWeb(sides = 16)
         val initial = GameState(
@@ -2149,6 +2057,159 @@ class GameReducerTest {
         val oneCharge = GameState(status = GameStatus.Playing, zapperCharges = 1, enemies = emptyList())
         val (_, effectsOne) = GameReducer.reduce(oneCharge, GameIntent.ZapperPressed(randomSeed = 0))
         assertEquals(listOf(GameEffect.ZapperFiredRandom), effectsOne)
+    }
+
+    // === Pulsar tests (one shared phase clock, and they climb) ===
+
+    private fun pulsarState(phaseSec: Float, playerLane: Int = 0, lanes: List<Enemy> = listOf(
+        Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 0f),
+    )) = GameState(
+        web = LevelFactory.circleWeb(sides = 16),
+        level = 17,
+        playerLane = playerLane,
+        lastFrameTimeNanos = 1_000_000_000L,
+        enemySpawnTimerSec = 5f,
+        spikerSpawnTimerSec = 5f,
+        fuseballSpawnTimerSec = 5f,
+        pulsarSpawnTimerSec = 5f,
+        tankerSpawnTimerSec = 5f,
+        enemyFireTimerSec = 5f,
+        pulsarPhaseSec = phaseSec,
+        enemies = lanes,
+    )
+
+    @Test
+    fun `Every Pulsar takes its state from one shared phase clock, so they flash in unison`() {
+        // Two Pulsars spawned at different times would drift apart on per-enemy timers.
+        val initial = pulsarState(
+            phaseSec = 2.5f,  // mid-Charging
+            lanes = listOf(
+                Enemy.Pulsar(id = 1, lane = 0, depth = 0.6f, pulseState = PulsarPulseState.Idle, pulseTimer = 99f),
+                Enemy.Pulsar(id = 2, lane = 7, depth = 0.2f, pulseState = PulsarPulseState.Discharging, pulseTimer = 0f),
+            ),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        val states = result.enemies.filterIsInstance<Enemy.Pulsar>().map { it.pulseState }.toSet()
+        assertEquals(setOf(PulsarPulseState.Charging), states)
+    }
+
+    @Test
+    fun `The shared clock walks Idle to Charging to Discharging and wraps`() {
+        // Cycle is IDLE 2s + CHARGE 1s + DISCHARGE 0.5s.
+        listOf(
+            0.5f to PulsarPulseState.Idle,
+            2.5f to PulsarPulseState.Charging,
+            3.2f to PulsarPulseState.Discharging,
+        ).forEach { (phase, expected) ->
+            val (result, _) = GameReducer.reduce(
+                pulsarState(phaseSec = phase),
+                GameIntent.Tick(frameTimeNanos = 1_016_666_667L),
+            )
+            assertEquals(expected, (result.enemies[0] as Enemy.Pulsar).pulseState)
+        }
+    }
+
+    @Test
+    fun `A Pulsar discharging while the player is in its lane costs exactly one life, once`() {
+        // 2.99 -> just over 3.0 crosses into Discharging on this tick.
+        val initial = pulsarState(phaseSec = 2.99f, playerLane = 0)
+
+        val (afterEdge, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+        assertEquals(2, afterEdge.lives)
+
+        // Staying in the lane for the rest of the discharge must not keep charging the player.
+        val (afterMore, _) = GameReducer.reduce(afterEdge, GameIntent.Tick(frameTimeNanos = 1_033_333_334L))
+        assertEquals(2, afterMore.lives)
+    }
+
+    @Test
+    fun `A Pulsar in another lane never touches the player`() {
+        val initial = pulsarState(phaseSec = 2.99f, playerLane = 9)
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(3, result.lives)
+    }
+
+    @Test
+    fun `Entering Charging emits PlaySound(PulsarCharge) as the telegraph`() {
+        val initial = pulsarState(phaseSec = 1.99f)
+
+        val (_, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PulsarCharge)))
+    }
+
+    @Test
+    fun `A Pulsar climbs toward the rim instead of sitting at a fixed depth`() {
+        val initial = pulsarState(phaseSec = 0.5f)
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertTrue((result.enemies[0] as Enemy.Pulsar).depth > 0.6f)
+    }
+
+    // === Invulnerability tests ===
+
+    @Test
+    fun `A Flipper mid-flip cannot be shot`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            enemyFireTimerSec = 5f,
+            enemies = listOf(Enemy.Flipper(id = 1, lane = 0, depth = 0.5f, flipCooldown = 1f, flipRemaining = 0.2f)),
+            projectiles = listOf(Projectile(id = 1, lane = 0, depth = 0.5f)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.size)
+        assertEquals(0, result.score)
+    }
+
+    @Test
+    fun `A Fuseball riding a rail cannot be shot, but one mid-crossing can`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        fun stateWith(cross: Float) = GameState(
+            web = web,
+            level = 11,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            spikerSpawnTimerSec = 5f,
+            fuseballSpawnTimerSec = 5f,
+            enemyFireTimerSec = 5f,
+            enemies = listOf(Enemy.Fuseball(id = 1, lane = 0, depth = 0.5f, jumpCooldown = 5f, crossProgress = cross)),
+            projectiles = listOf(Projectile(id = 1, lane = 0, depth = 0.5f)),
+        )
+
+        val (onRail, _) = GameReducer.reduce(stateWith(0f), GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+        assertEquals(1, onRail.enemies.size)
+
+        val (crossing, _) = GameReducer.reduce(stateWith(0.5f), GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+        assertEquals(emptyList<Enemy>(), crossing.enemies)
+    }
+
+    @Test
+    fun `Only one Spiker is ever on the field at a time`() {
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            level = 4,
+            lastFrameTimeNanos = 1_000_000_000L,
+            enemySpawnTimerSec = 5f,
+            spikerSpawnTimerSec = 0.01f,   // due to fire
+            enemyFireTimerSec = 5f,
+            waveEnemiesRemaining = 10,
+            enemies = listOf(Enemy.Spiker(id = 1, lane = 2, depth = 0.3f, direction = 1)),
+        )
+
+        val (result, _) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(1, result.enemies.count { it is Enemy.Spiker })
     }
 
     // === Enemy fire tests ===

@@ -1,6 +1,7 @@
 package com.example.tempest.presentation.nav
 
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -9,7 +10,6 @@ import androidx.navigation.NavDestination
 import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.testing.TestNavHostController
 import androidx.navigation.toRoute
-import androidx.test.platform.app.InstrumentationRegistry
 import com.example.tempest.presentation.uikit.TempestTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -39,13 +39,6 @@ class TempestNavHostTest {
 
     @Before
     fun setUp() {
-        // Wipe DataStore first: these tests assert on the *default* SkillStep level, and DataStore
-        // survives between runs, so a previous run that saved level 2 would otherwise fail this
-        // suite with a stale expectation. A test that depends on device state it never set is not
-        // isolated, however green it happens to look.
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        context.filesDir.resolve("datastore").deleteRecursively()
-
         // The Game destination runs an endless withFrameNanos loop, so Compose is never idle once
         // it is on screen and any auto-advancing wait times out. The test owns the clock instead.
         composeTestRule.mainClock.autoAdvance = false
@@ -79,12 +72,24 @@ class TempestNavHostTest {
     fun startTapNavigatesToGameWithTheSelectedStartLevel() {
         advanceToMenu()
 
+        // Assert the *contract* -- Game receives whatever level the Menu was showing -- rather than
+        // a hardcoded 1. The SkillStep level is persisted in DataStore and survives between runs,
+        // so any fixed expectation here is really an assertion about leftover device state. (An
+        // earlier attempt deleted the DataStore file in @Before; that is unreliable because
+        // DataStore caches in memory and can simply rewrite it.)
+        val shownLevel = composeTestRule.onNodeWithText("SKILLSTEP LEVEL:", substring = true)
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.Text]
+            .first().text
+            .substringAfterLast(' ')
+            .toInt()
+
         composeTestRule.onNodeWithText("START").performClick()
         composeTestRule.mainClock.advanceTimeBy(600L)
 
         val gameEntry = navController.currentBackStackEntry!!
         val route: Route.Game = gameEntry.toRoute()
-        assertEquals(1, route.startLevel)  // fresh app data -> default SkillStep level 1
+        assertEquals(shownLevel, route.startLevel)
     }
 
     @Test

@@ -76,6 +76,10 @@ data class GameState(
     /** How far down the tube the player has dived during a warp: 1f at the rim, 0f at the far end.
      * Only meaningful while `status == Warping`. */
     val warpPlayerDepth: Float = 1f,
+    /** One clock driving every Pulsar on the field, so they flash in unison instead of drifting
+     * apart by spawn time. The arcade syncs them globally; a lane full of independently-phased
+     * Pulsars is unreadable. */
+    val pulsarPhaseSec: Float = 0f,
     val warpTimerSec: Float = 0f,
     val highScoreAtStart: Int = 0,
     val isNewHighScore: Boolean = false,

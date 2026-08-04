@@ -343,9 +343,22 @@ fun TubeRenderer(
             val halfW = (projection.laneWidth(enemy.lane, enemy.depth) * 0.42f)
                 .coerceAtMost(entityCap * perspectiveScale(enemy.depth).coerceAtLeast(0.35f))
             when (enemy) {
-                is Enemy.Flipper -> drawFlipper(center, along, across, halfW, TempestColors.Amber)
+                // Dimmed while mid-flip: shots pass straight through, and the player needs to see
+                // that rather than discover it by missing.
+                is Enemy.Flipper -> drawFlipper(
+                    center, along, across, halfW,
+                    if (enemy.flipRemaining > 0f) TempestColors.Amber.copy(alpha = 0.35f) else TempestColors.Amber,
+                )
                 is Enemy.Spiker -> drawSpiker(center, along, across, halfW, TempestColors.CyanDim)
-                is Enemy.Fuseball -> drawFuseball(center, halfW, TempestColors.Ink)
+                // A Fuseball is only vulnerable mid-crossing; it brightens exactly then.
+                is Enemy.Fuseball -> drawFuseball(
+                    center, halfW,
+                    if (enemy.crossProgress > 0.2f && enemy.crossProgress < 0.8f) {
+                        TempestColors.Ink
+                    } else {
+                        TempestColors.InkFaint.copy(alpha = 0.55f)
+                    },
+                )
                 is Enemy.Pulsar -> {
                     val color = when (enemy.pulseState) {
                         PulsarPulseState.Idle -> TempestColors.InkDim
