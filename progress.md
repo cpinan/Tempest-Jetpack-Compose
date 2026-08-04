@@ -3,8 +3,8 @@
 Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 `development_plan.md`, `delegation_plan.md`, `tutorial.html`. Update this after each phase lands.
 
-**Last updated:** 2026-08-04 · **Repo:** git initialized, 29 commits, builds green
-(`./gradlew build` passing) · **Tutorial:** 16/17 chapters written
+**Last updated:** 2026-08-04 · **Repo:** git initialized, 32 commits, builds green
+(`./gradlew build` passing, 139 JVM + 8 instrumented tests) · **Tutorial:** 16/17 chapters written
 
 ---
 
@@ -34,6 +34,8 @@ Status snapshot for the Tempest Kotlin/Compose project. Companion to `spec.md`,
 | 14 | Polish pass, re-scoped from user feedback rather than the dev plan's original bullet list ("glow upgrade, particles, screen shake"): playing the Chapter 13 build surfaced two UX gaps ("I do not understand how to move, shoot, play, the enemies are not like the game") and, from a closer read of Tempest's real rules, a genuine correctness bug ("I do not understand the constraints to move to the next level") — user explicitly chose to fold the bug fix into this phase rather than patch it standalone. **(a) Wave-cap fix:** the 5 independent per-type spawn timers (Ch11) ran forever in parallel with no shared cap, so the field could go momentarily empty between spawns but the level could never provably *clear* — new `waveEnemiesRemaining` budget (`waveSizeFor(tier) = min(8+3·tier, 30)`), set on `StartGame`/warp-completion, checked-and-decremented by all 5 spawn branches, required to hit 0 (not just `enemies.isEmpty()`) before the Ch8 warp trigger fires. **(b) Real HUD:** replaced the Ch1-era raw debug-text `Column` (`"status: Playing"`, `"frameCount: 4821"`) with score/level/lives-as-triangle-glyphs/labeled zapper pips, removed the dead debug `Start` button. **(c) Control legend:** `"(drag anywhere to steer)"` + `HOLD`/`TAP` captions above the FIRE/ZAP buttons — this app substitutes a drag gesture for the real cabinet's spinner, and nothing previously signaled that on screen. **(d) Distinct vector shapes:** all 6 entities (player + 5 enemy types) get a real silhouette instead of a colored `drawCircle` — claw (player), linked chevron pair (Flipper), wavy line (Pulsar), sphere+tendrils (Fuseball), spiral (Spiker), rhomboid (Tanker) — each drawn in a per-lane outward/perpendicular basis (`laneBasis()`, re-normalizing `web.vertices[lane]` since star-web inner spokes are intentionally shorter for *positioning* but wrong for *orienting* a shape). 6 new reducer tests targeting the wave-cap mechanic specifically (124 total: 118 reducer + 6 `LevelFactoryTest`) | **Sonnet** (not delegated, per plan) | Independently rebuilt after each of the 3 sub-parts, 124/124 green throughout, zero regressions. On-device on a real Pixel 8 Pro API 33 emulator (the project's usual `tools/emulator` launch path is broken in this SDK install — `Qt library not found`/wrong relative `qemu` path — worked around by launching `$ANDROID_HOME/emulator/emulator` directly instead): confirmed the new HUD and full control legend render correctly from Menu→Game, and visually confirmed 4 of the 6 new silhouettes distinctly on screen in one live session (player claw, Flipper chevron pair, Fuseball sphere+tendrils, an early-stage Spiker spiral) — genuinely different shapes, not just different colors. Pulsar (4s spawn timer) and Tanker (5s) didn't spawn before the player died in the same short session — same on-device capture friction documented since Chapter 7 — so those two rest on code review of the exhaustive per-`Enemy`-subtype `when` dispatch (a missing branch is a compile error, not a silent gap), the same evidentiary substitution Chapter 11 already made for these same two types. Caught one real near-miss while writing the wave-cap diff: computing `waveEnemiesRemaining` correctly in a local `var` every tick but forgetting to add it to the final `state.copy(...)` — would have type-checked and passed every existing test silently while doing nothing, caught by re-reading the diff against the plan rather than trusting compilation |
 
 | 15 | Perspective, shapes & controls -- re-scoped again from direct play feedback ("this feels 2D", "the player looks too big", "some levels do not look great", "the movement is odd", "the submit button is not working"), plus the user supplying the arcade's canonical 16-shape roster and colour-set progression. **(a) Pseudo-3D tube:** `TubeRenderer` rewritten around a real 1/z projection -- a small far ring near a vanishing point, a large near rim, and lane lines as the tube's *walls* between them, replacing the flat everything-converges-on-one-point pinwheel it had drawn since Ch3. **(b) Lane-as-wedge:** lane `i` is now the quad between vertex `i` and `i+1`; the claw straddles a whole wedge and Flippers are X's drawn across one, matching the references -- zero reducer changes, since gameplay has been lane-*index* based since Ch4. **(c) 16 real geometries:** new `outlineWeb(corners, lanes)` samples any outline into a chosen lane count by arc length, replacing `circleWeb(sides = 4)`-style shapes that produced literal 4- and 3-lane webs (root cause of BOTH "levels look bad" and "player too big", since entity size scales with lane width). Roster is now the arcade's documented order: Circle, Square, Plus, Bow-tie, Cross, Triangle, Clover, V, Steps, U, Flat line, Heart, Star, W, Fan, Figure-8 -- 10 closed tubes, 6 open fields; curved ones via a `polarCorners` helper. **(d) Colour sets + invisible levels:** `TubePalette` is now blue/red/yellow/cyan/(invisible)/green per 16-level set, and `LevelFactory.isInvisibleLevel(level)` (65-80) makes `TubeRenderer` skip the web entirely while every gameplay rule and every other entity still renders. **(e) Controls:** new `RotaryJoystick` replaces drag-anywhere -- a *velocity* control like the cabinet's spinner (hold to keep rotating), tracking the finger's absolute position after an accumulating first version felt wrong, with dead-zone ring, lit direction chevrons and a speed arc for feedback. **(f) Missing scoring:** spec §13's level-clear bonus (1000xlevel), both superzapper bonuses (50/enemy, flat 100) and extra-life-every-10k-capped-at-6 were specified in Ch1 and never implemented; all four added, extra lives counted by threshold *crossings* so a 9,900 -> 20,100 jump awards 2 and no tick double-awards, suppressed on a game-ending tick. 8 new scoring tests + 3 rewritten roster tests (135 total) | **Sonnet** (not delegated) | Rebuilt after every sub-part, 135/135 green. Verified on a real **physical Pixel 10 Pro XL**, not an emulator: tube reads as a genuine tunnel, claw straddles one wedge and steers via the stick, Flipper X's / lane-width shot dashes / spiral Spikers all read correctly, and levels render as recognisable square / cross / clover / heart silhouettes at proper lane density. Two bugs found by *playing*, not by tests: the HUD drew under the system status bar (fixed via `statusBarsPadding()`/`navigationBarsPadding()`), and initials `SUBMIT` silently no-opped unless exactly 3 chars were typed into a field that was invisible until first keystroke and never auto-focused (now 1-3 chars, placeholder slots, autofocus, IME Done). Correctly distinguished the two failing tests after the roster change: Ch12's `(closed, vertexCount)` signature test *should* fail now (uniform ~16 lanes is the whole point) so its expectation was rewritten around real vertex geometry, and two new guards added encoding the lane-count and closed/open-mix invariants |
+
+| 15b | Menu navigation, enemy introduction levels, wave indicator, and the first *run* of the instrumented tests. **(a) Hub-and-spoke navigation** (implemented from a published UI-system artifact): `Route` gains 5 argument-free spokes -- HighScores, Settings, HowToPlay, Codex, Credits -- each a leaf pushed from Menu so back always returns to the hub and no `popUpTo` shaping is needed. New shared `ScreenScaffold` (title / scrollable body / BACK) keeps every spoke free of `NavController` per spec §8.2. Codex mirrors `scoreFor()` exactly; Settings deliberately shows read-only notes rather than toggles that would forget themselves. **(b) Pause:** `GameStatus.Paused` had existed since Phase 9a and correctly gated `Tick`, but nothing could produce it -- added `TogglePause` intent, HUD control and overlay; resuming clears `lastFrameTimeNanos` so the first tick back doesn't apply the entire paused duration as one `dt`. **(c) Enemy introduction levels:** spawns gated on the arcade schedule (Flipper 1, Flipper-tanker 3, Spiker 4, Fuseball 11, Pulsar 17), and `cargoFor` re-keyed from difficulty *tier* to *level* so Fuseball-tankers unlock at 33 and Pulsar-tankers at 41; a blocked spawn does not spend the wave budget. **(d) Wave indicator:** HUD progress bar + "N LEFT" readout (enemies still to spawn + enemies alive), answering "how do I know when the level ends"; new `waveTotalThisLevel` gives the bar a denominator that stays correct even when Tanker splits add enemies the budget never counted. **(e) Instrumented tests actually executed** for the first time -- see the verified column, this is the substantive part | **Sonnet** (not delegated) | 139 JVM tests green throughout (4 new pause tests, 3 tier-based cargo tests replaced with level-unlock tests, 1 new gating guard). **The instrumented tests had been written, compiled, and never run** -- running them exposed three real problems, none of which any JVM test could have caught: (1) `GameScreenTest` still asserted the drag-anywhere legend, stale since steering became a joystick; (2) espresso-core 3.6.1 cannot run at all on Android 17 (`NoSuchMethodException: InputManager.getInstance`), killing all 8 tests before any assertion -- bumped to 3.7.0 / test-ext-junit 1.3.0; (3) **this screen can never be idle**, since the game loop is an endless `withFrameNanos` loop, so Compose's auto-advancing clock never idles and every waiting assertion died with `ComposeNotIdleException`. Both test classes now own the clock (`mainClock.autoAdvance = false`) and advance it explicitly, which also makes progress deterministic -- the game-over path is an exact 30s of game time instead of a hopeful timeout. 8/8 instrumented tests now pass on a physical Pixel 10 Pro XL, alongside a hand-driven pass over the hub, the Codex spoke, back navigation and the pause overlay |
 
 This completes the 9→13 multi-phase session run: game over/high-score/SkillStep, superzapper, the
 full 5-enemy roster, 7 web shapes with palette recoloring, and audio/haptics all landed in one
@@ -125,7 +127,9 @@ and a genuinely clearable level structure throughout.
 
 | Phase | What | Owner | Notes |
 |---|---|---|---|
-| 16 | Stretch goals: invisible levels, random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES) |
+| 16 | Stretch goals: random shapes post-99, controller input, Hilt, OpenGL ES experiment | à la carte | Only if profiling justifies it (esp. OpenGL ES). Invisible levels 65-80 are already done |
+| 14 (original) | Deferred polish: `RenderEffect` glow, particle bursts, screen shake, warp flythrough | **Sonnet** | Phase 14 was re-scoped in-flight to correctness/readability work; this list never came back |
+| nav | Attract mode, persisted Settings, top-10 high-score table | **Sonnet** | Proposed in the UI-system artifact; the 5 spokes + Pause shipped, these did not |
 
 Phase 14's original scope (glow upgrade via `RenderEffect`, particle bursts, screen shake, a fuller
 warp flythrough animation, attract-mode idle loop) did **not** get built — the phase was re-scoped
@@ -140,19 +144,29 @@ gets written for real once its phase is built and reviewed, per the workflow in 
 
 ## Next action — resume here
 
-**Phase 15 (testing pass), not yet started.** Phase 14 (wave-cap fix + real HUD + control legend +
-distinct vector shapes, re-scoped from user feedback rather than the original glow/particles/shake
-bullet list) landed in its own session and is complete as of this update.
+**Every numbered phase is now done.** What remains is a short list of deliberately-deferred work,
+none of it blocking:
 
-To resume: read this file, then spec.md's testing-pass section and development_plan.md's Phase 15
-section. Scope is backfilling reducer/nav coverage across everything built so far — this is a good
-candidate to actually delegate to Haiku per `delegation_plan.md` (unlike Phase 14, test-writing
-against an already-correct, already-reviewed implementation is checklist-verifiable: does this
-input produce this exact output). Worth a quick audit first of which behaviors currently have zero
-or thin coverage (nav transitions, `GameViewModel`'s effect-collection wiring, and DataStore
-persistence round-trips are the most likely gaps — the reducer itself already has 118 tests) rather
-than assuming uniform gaps. Phase 14's original glow/particles/screen-shake/warp-flythrough scope
-is still open and undone — see the Remaining table note above — and could be picked up later as its
-own pass if revisited. Everything currently in `app/`, `spec.md`, `development_plan.md`,
-`delegation_plan.md`, `tutorial.html`, and this file is committed (`git log --oneline` for history)
-— `git status` should be clean.
+1. **Phase 14's original polish scope, never built.** `RenderEffect` glow upgrade for API 31+ (with
+   the existing layered-`DrawScope` technique as the working fallback), particle burst on
+   enemy/player death, screen shake on capture/death, and a fuller warp flythrough. Phase 14 was
+   re-scoped in-flight to correctness + readability work after play feedback, and this list never
+   came back. It is the biggest remaining *felt* improvement.
+2. **Tutorial Chapter 16** is the last unwritten chapter (16/17 published).
+3. **Nav proposal, partially built.** The five spokes and Pause shipped; attract mode, Settings that
+   actually persist (each toggle needs a DataStore key + a small ViewModel), and a real top-ten
+   high-score table (a DataStore schema change, not a UI one) are still only mockups. See the
+   published UI-system artifact for the full 13-screen proposal.
+4. **Phase 16 stretch goals** from spec §19: random shapes beyond level 99, external controller
+   input, Hilt migration, OpenGL ES experiment (**only** if device profiling shows Canvas is the
+   bottleneck -- spec §7.1 is explicit that this is not speculative work). Invisible levels 65-80,
+   listed here originally, are already done.
+
+**A testing note worth keeping in mind:** `GameScreen` can never be idle -- its game loop is an
+endless `withFrameNanos` loop -- so any new Compose UI test must set
+`composeTestRule.mainClock.autoAdvance = false` and advance the clock explicitly. The default
+auto-advancing clock will hang and fail with `ComposeNotIdleException`. Both existing instrumented
+test classes do this and are the reference to copy.
+
+Everything in `app/`, `spec.md`, `development_plan.md`, `delegation_plan.md`, `tutorial.html` and
+this file is committed (`git log --oneline` for history) — `git status` should be clean.
