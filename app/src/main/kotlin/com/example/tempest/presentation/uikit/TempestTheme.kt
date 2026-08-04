@@ -27,6 +27,15 @@ object TempestColors {
     val Magenta = Color(0xFFFF4FC0)
     val Amber = Color(0xFFFFB545)
     val Green = Color(0xFF5BFFA0)
+    val Violet = Color(0xFFB57BFF)
+    val Orange = Color(0xFFFF8A3D)
+    val TealBright = Color(0xFF4DFFD1)
+
+    /** Tube (lane lines/border/center-dot) color per `LevelFactory.paletteIndexFor(level)` --
+     * spec.md §4/§9.2's repeat-cycle recoloring, so level 17 reads as visually distinct from level
+     * 1 even when it reuses level 1's shape. Does NOT affect spikes/projectiles/enemies/player --
+     * those keep their fixed per-type colors regardless of level. */
+    val TubePalette: List<Color> = listOf(Cyan, Violet, Orange, TealBright)
 }
 
 private val TempestDarkColorScheme = darkColorScheme(

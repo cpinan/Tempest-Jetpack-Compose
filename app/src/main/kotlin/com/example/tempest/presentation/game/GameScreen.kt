@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.tempest.domain.engine.LevelFactory
 import com.example.tempest.presentation.uikit.TempestColors
 import com.example.tempest.presentation.uikit.VectorButton
 import com.example.tempest.presentation.uikit.VectorPanel
@@ -96,6 +97,7 @@ fun GameScreen(
             enemies = state.enemies,
             spikes = state.spikes,
             warpProgress = warpProgress,
+            paletteIndex = LevelFactory.paletteIndexFor(state.level),
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -103,6 +105,7 @@ fun GameScreen(
         Column(Modifier.padding(24.dp)) {
             Text("status: ${state.status}")
             Text("level: ${state.level}")
+            Text("paletteIndex: ${LevelFactory.paletteIndexFor(state.level)}")
             Text("frameCount: ${state.frameCount}")
             Text("playerLane: ${state.playerLane}")
             Text("projectiles: ${state.projectiles.size}")

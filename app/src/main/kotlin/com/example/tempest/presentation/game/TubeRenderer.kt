@@ -24,6 +24,7 @@ fun TubeRenderer(
     enemies: List<Enemy> = emptyList(),
     spikes: Map<Int, Float> = emptyMap(),
     warpProgress: Float = 0f,
+    paletteIndex: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
@@ -31,6 +32,7 @@ fun TubeRenderer(
 
         val screenCenter = Offset(size.width / 2f, size.height / 2f)
         val scale = min(size.width, size.height) / 2f * 0.8f * (1f - warpProgress)
+        val tubeColor = TempestColors.TubePalette[paletteIndex.mod(TempestColors.TubePalette.size)]
 
         // Project vertices from normalized space to screen space
         val projectedVertices = web.vertices.map { normalizedPoint ->
@@ -48,7 +50,7 @@ fun TubeRenderer(
         for (vertex in projectedVertices) {
             glowPasses.forEach { (width, alpha) ->
                 drawLine(
-                    color = TempestColors.Cyan.copy(alpha = alpha),
+                    color = tubeColor.copy(alpha = alpha),
                     start = vertex,
                     end = screenCenter,
                     strokeWidth = width,
@@ -63,7 +65,7 @@ fun TubeRenderer(
                 val next = projectedVertices[(i + 1) % projectedVertices.size]
                 glowPasses.forEach { (width, alpha) ->
                     drawLine(
-                        color = TempestColors.Cyan.copy(alpha = alpha),
+                        color = tubeColor.copy(alpha = alpha),
                         start = current,
                         end = next,
                         strokeWidth = width,
@@ -75,14 +77,14 @@ fun TubeRenderer(
         // Draw the center point with a glow
         glowPasses.forEach { (width, alpha) ->
             drawCircle(
-                color = TempestColors.Cyan.copy(alpha = alpha),
+                color = tubeColor.copy(alpha = alpha),
                 radius = width / 2f,
                 center = screenCenter,
             )
         }
         // Solid center dot
         drawCircle(
-            color = TempestColors.Cyan,
+            color = tubeColor,
             radius = 2f,
             center = screenCenter,
         )

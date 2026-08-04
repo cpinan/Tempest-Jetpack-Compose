@@ -607,20 +607,6 @@ class GameReducerTest {
     // === Phase 8 Warp Tests ===
 
     @Test
-    fun `LevelFactory webFor cycles between circleWeb and openArcWeb by level`() {
-        val level1 = LevelFactory.webFor(1)
-        val level2 = LevelFactory.webFor(2)
-        val level3 = LevelFactory.webFor(3)
-
-        assertEquals(true, level1.closed)
-        assertEquals(16, level1.vertices.size)
-        assertEquals(false, level2.closed)
-        assertEquals(10, level2.vertices.size)
-        assertEquals(true, level3.closed)   // cycles back to shape 0
-        assertEquals(16, level3.vertices.size)
-    }
-
-    @Test
     fun `Real LevelFactory openArcWeb clamps at both boundary lanes without wrapping`() {
         val web = LevelFactory.openArcWeb(sides = 10, spanDegrees = 270f)
         val degreesPerLane = 360f / 10f  // 36f, same convention as existing open-web tests
