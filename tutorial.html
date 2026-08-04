@@ -344,7 +344,7 @@
       <a class="nav-item" data-status="done" href="#phase-5"><span class="dot"></span><span><span class="num">05</span>Shooting</span></a>
       <a class="nav-item" data-status="done" href="#phase-6"><span class="dot"></span><span><span class="num">06</span>Flipper + HUD</span></a>
       <a class="nav-item" data-status="done" href="#phase-7"><span class="dot"></span><span><span class="num">07</span>Spikes</span></a>
-      <a class="nav-item" data-status="upcoming" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
+      <a class="nav-item" data-status="done" href="#phase-8"><span class="dot"></span><span><span class="num">08</span>Warp transition</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-9"><span class="dot"></span><span><span class="num">09</span>Game over + SkillStep</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-10"><span class="dot"></span><span><span class="num">10</span>Superzapper</span></a>
       <a class="nav-item" data-status="upcoming" href="#phase-11"><span class="dot"></span><span><span class="num">11</span>Full enemy roster</span></a>
@@ -1821,12 +1821,201 @@ for (i in 0..5) {
 
     <section class="phase" id="phase-8">
       <div class="phase-head">
-        <div class="phase-eyebrow"><span>Chapter 08</span><span class="status-chip upcoming">upcoming</span></div>
+        <div class="phase-eyebrow">
+          <span>Chapter 08</span>
+          <span class="status-chip done">done</span>
+        </div>
         <h2>Warp transition + second web shape</h2>
         <p class="phase-goal">Level-clear warp sequence, and the first open (non-wraparound) web
           shape to prove that boundary logic.</p>
       </div>
-      <div class="content-col"><div class="placeholder-card"><span class="icon">Not written yet</span>Corresponds to development_plan.md Phase 8.</div></div>
+
+      <div class="content-col">
+        <h3>Warping is a hard gate, not a tenth pipeline step</h3>
+        <p>
+          Chapters 6-7 built <code>Tick</code> as a fixed-order pipeline (move → spawn → collide →
+          capture → grow/shoot spikes) that always runs. Warping doesn't join that pipeline — it
+          short-circuits in front of it. While <code>status == Warping</code>, nothing moves, spawns,
+          or collides; the tick only counts a timer down:
+        </p>
+        <pre><code>if (state.status == GameStatus.Warping) {
+    val remaining = state.warpTimerSec - dtSec
+    if (remaining &gt; 0f) {
+        state.copy(warpTimerSec = remaining, lastFrameTimeNanos = intent.frameTimeNanos,
+            frameCount = state.frameCount + 1) to emptyList()
+    } else {
+        val newLevel = state.level + 1
+        val newWeb = LevelFactory.webFor(newLevel)
+        state.copy(
+            status = GameStatus.Playing, web = newWeb, level = newLevel,
+            playerLane = 0, dragAccumulatorDeg = 0f,
+            enemies = emptyList(), projectiles = emptyList(),
+            spikes = (0 until newWeb.vertices.size).associateWith { 0f },
+            enemiesSpawnedThisLevel = 0, warpTimerSec = 0f,
+            lastFrameTimeNanos = intent.frameTimeNanos, frameCount = state.frameCount + 1,
+        ) to emptyList()
+    }
+} else {
+    // ...the existing 8-step pipeline runs here, unchanged, plus one new step 9...
+}</code></pre>
+        <p>
+          Score and lives are conspicuously absent from that reset list — they're run-persistent,
+          not per-level, so warp completion only resets the things that describe "this level's
+          field" (enemies, projectiles, spikes, player position). <code>Drag</code> gets the same
+          one-line gate: a no-op while warping, so the player can't be mid-swipe when the next
+          level's lane 0 appears under their thumb.
+        </p>
+
+        <h3>Guarding against warping before the game has even started</h3>
+        <p>
+          The obvious warp trigger — "enemies list is empty" — is true on frame one, before the
+          first Flipper has even spawned. A naive check would warp the player out of level 1 before
+          they'd seen a single enemy. The fix is a counter, not a timer:
+        </p>
+        <pre><code>var enemiesSpawnedThisLevel = state.enemiesSpawnedThisLevel
+if (enemySpawnTimer &lt;= 0f &amp;&amp; laneCount &gt; 0) {
+    enemiesAfterSpawn = enemiesAfterSpawn + Enemy.Flipper(/* ... */)
+    // ...
+    enemiesSpawnedThisLevel += 1
+}
+// ...later, step 9:
+if (finalStatus == GameStatus.Playing &amp;&amp; enemiesAfterCapture.isEmpty() &amp;&amp; enemiesSpawnedThisLevel &gt; 0) {
+    // trigger warp
+}</code></pre>
+        <p>
+          "Field is empty" only counts as "cleared" once it's been non-empty at least once this
+          level. <code>StartGame</code> and warp-completion both reset the counter to zero, so every
+          level requires its own first kill before it can end.
+        </p>
+
+        <h3>Spike-on-warp: GameOver still outranks Warping</h3>
+        <p>
+          spec.md §12 step 3: if the player's current lane has a lethal spike at the moment the
+          field clears, that costs a life — the "retry the warp" the arcade describes. With a
+          single warp-timer model there's no separate retry state to bounce into, so the life cost
+          <em>is</em> the retry cost, and the level still warps once that's paid:
+        </p>
+        <pre><code>if (finalStatus == GameStatus.Playing &amp;&amp; enemiesAfterCapture.isEmpty() &amp;&amp; enemiesSpawnedThisLevel &gt; 0) {
+    val currentLaneSpike = spikesAfterShooting[state.playerLane] ?: 0f
+    if (currentLaneSpike &gt;= SPIKE_DEATH_THRESHOLD) {
+        finalLives = (finalLives - 1).coerceAtLeast(0)
+    }
+    if (finalLives &lt;= 0) {
+        finalStatus = GameStatus.GameOver     // warpTimer stays 0f -- no warp happens
+    } else {
+        finalStatus = GameStatus.Warping
+        warpTimer = WARP_DURATION_SEC
+    }
+}</code></pre>
+        <p class="dim">
+          Note <code>warpTimer</code> is only ever set in the surviving-lives branch. If it were set
+          unconditionally before the lives check, a dead run would carry a stray non-zero
+          <code>warpTimerSec</code> in <code>GameState.GameOver</code> — harmless today since nothing
+          reads it there, but exactly the kind of leftover flag that bites a future phase reusing
+          the field. Zero unless actually warping.
+        </p>
+
+        <h3>The open web this chapter was built to test</h3>
+        <p>
+          Rather than a literal flat line, the open shape is a <code>circleWeb</code> variant: unit
+          vectors from the origin, same as every closed shape, just spread across a partial arc
+          instead of the full 360°. That keeps it compatible with the existing rim-to-center lane
+          model and the renderer's projection math — only <code>closed</code> changes.
+        </p>
+        <pre><code>fun openArcWeb(sides: Int, spanDegrees: Float): WebShape {
+    val vertices = mutableListOf&lt;Offset&gt;()
+    val spanRad = spanDegrees * PI / 180.0
+    val startRad = -spanRad / 2.0
+    val stepRad = if (sides &gt; 1) spanRad / (sides - 1) else 0.0
+    for (i in 0 until sides) {
+        val angle = startRad + stepRad * i
+        vertices.add(Offset(cos(angle).toFloat(), sin(angle).toFloat()))
+    }
+    return WebShape(vertices, closed = false)
+}
+
+private val shapes: List&lt;() -&gt; WebShape&gt; = listOf(
+    { circleWeb(sides = 16) },
+    { openArcWeb(sides = 10, spanDegrees = 270f) },
+)
+fun webFor(level: Int): WebShape = shapes[(level - 1).mod(shapes.size)]()</code></pre>
+        <p>
+          Chapter 4's boundary-clamp logic (no wraparound at lane 0 or the last lane) was only ever
+          exercised against a hand-built <code>WebShape</code> test fixture — never a shape
+          <code>LevelFactory</code> actually produces. This chapter's risk item (flagged since
+          Chapter 3/4) is closed by a second boundary test that drags against
+          <code>LevelFactory.openArcWeb(...)</code> directly, at both ends, and asserts the same
+          clamp-and-reset-accumulator behavior the synthetic fixture already proved.
+        </p>
+
+        <h3>Visualizing the warp: one multiply, not a new draw pass</h3>
+        <p>
+          spec.md §8.6's "simple version" of the warp animation is a radial zoom-to-center.
+          <code>GameScreen</code> turns the countdown into a 0→1 progress value; <code>TubeRenderer</code>
+          folds it straight into the existing projection scale:
+        </p>
+        <pre><code>val warpProgress = if (state.status == GameStatus.Warping)
+    1f - (state.warpTimerSec / WARP_DURATION_SEC).coerceIn(0f, 1f) else 0f
+
+// in TubeRenderer:
+val scale = min(size.width, size.height) / 2f * 0.8f * (1f - warpProgress)</code></pre>
+        <p>
+          No separate warp-drawing branch, no new Canvas layer — every vertex, lane, enemy, and
+          projectile that already reads <code>scale</code> shrinks toward the center dot together as
+          the timer counts down, and springs back to full size the instant <code>Playing</code>
+          resumes on the new level.
+        </p>
+
+        <div class="callout">
+          <span class="icon">GOTCHA</span>
+          <span><strong>The Chapter 6 "Tick isn't gated on <code>status == Playing</code>"
+          gap is still live, and this chapter's on-device pass ran straight into it.</strong>
+          Chapter 6 flagged it and deliberately deferred it to Chapter 9 (Game Over owns that
+          transition). It resurfaced immediately here: a scripted verification attempt hit
+          <code>GameOver</code> a couple of seconds in, but by the time the follow-up screenshot was
+          taken, <code>frameCount</code> read <em>3083</em> — the simulation kept spawning and
+          climbing enemies in the background the whole time, well past death, exactly as Chapter 6
+          predicted. Nothing to fix here — it's still correctly out of scope — but it's worth
+          confirming the predicted symptom actually reproduces before Chapter 9 closes it.</span>
+        </div>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span>Diff reviewed line-for-line against the intended algorithm before accepting (exact
+          match — no deviations). <code>./gradlew build</code> clean; all 41 reducer tests pass (33
+          prior + 8 new this chapter, including the real-<code>LevelFactory</code> open-web boundary
+          test this chapter exists to add). On-device: installed, launched, confirmed
+          <code>level: 1</code> renders in the debug HUD and the closed 16-lane web draws normally
+          with no regression to ordinary play. A live full warp was <em>not</em> captured on-device
+          this session — clearing every Flipper across all 16 lanes isn't practical via quick
+          scripted taps the way a single swipe or a stationary capture was in earlier chapters, and
+          forcing it would mean either real skilled play or a debug hook this project doesn't have.
+          The warp state machine's correctness rests on the reducer's exhaustive pure-function
+          tests instead, which is exactly the kind of case pure-function testability (spec.md §17)
+          was supposed to pay for.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>All enemies cleared, after at least one has spawned this level, triggers
+              <code>Warping</code> with a full timer — unit-tested, including the guard against
+              triggering on the empty pre-spawn field.</li>
+            <li>The warp timer counts down without touching enemies/spikes/score, then completes:
+              level increments, the next web loads, per-level state resets, score/lives persist —
+              unit-tested end to end.</li>
+            <li>The web can be the open shape: dragging past either end lane clamps in place with no
+              wraparound, verified against a real <code>LevelFactory.openArcWeb</code>-produced
+              shape, not just Chapter 4's hand-built fixture.</li>
+            <li>A lethal spike on the player's lane at the moment of warp costs one life, still
+              warps if lives remain, and <code>GameOver</code> pre-empts <code>Warping</code> if it
+              doesn't — both outcomes unit-tested.</li>
+            <li>The tube visibly zooms to center during the warp (radial scale, spec.md §8.6),
+              confirmed by code review of the render-scale multiply; re-clearing a second level
+              warps again since the level-cycle formula is generic, not hardcoded to two shapes.</li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <section class="phase" id="phase-9">
