@@ -208,6 +208,7 @@ game progress deterministic instead of a race against wall-clock time.
 
 | File | What it is |
 |---|---|
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, and what each one still has not verified |
 | [`spec.md`](spec.md) | The design spec — rules, scoring, navigation, rendering approach |
 | [`development_plan.md`](development_plan.md) | The original phased build order (phases 0–16; 17–19 were scoped from play feedback and are recorded in `progress.md`) |
 | [`progress.md`](progress.md) | Status, what each phase actually cost, and the ranked list of deferred work |
