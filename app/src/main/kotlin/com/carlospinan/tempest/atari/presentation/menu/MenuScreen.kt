@@ -16,7 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -59,11 +60,13 @@ fun MenuScreen(
 
     val highScore by repository.highScore.collectAsState(initial = 0)
 
-    var selectedLevel by remember { mutableStateOf(MIN_SKILLSTEP_LEVEL) }
+    var selectedLevel by remember { mutableIntStateOf(MIN_SKILLSTEP_LEVEL) }
     LaunchedEffect(Unit) {
         selectedLevel = repository.lastSkillStepLevel.first()
     }
-    var dragAccumulatorDeg by remember { mutableStateOf(0f) }
+    // Specialized primitive state, not mutableStateOf: both of these are written on every
+    // frame of a drag, and the generic form boxes on each write.
+    var dragAccumulatorDeg by remember { mutableFloatStateOf(0f) }
 
     // Scrolls, rather than centring a fixed-height column in whatever space happens to exist. The
     // hub was the one screen that never did -- every spoke has scrolled via ScreenScaffold all

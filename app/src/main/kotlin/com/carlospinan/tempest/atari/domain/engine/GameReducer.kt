@@ -242,7 +242,7 @@ object GameReducer {
                     nextTankerSpawnLane = 0,
                     fireCooldownSec = 0f,
                     nextProjectileId = 0L,
-                    spikes = (0 until web.vertices.size).associateWith { 0f },
+                    spikes = (0 until web.laneCount).associateWith { 0f },
                     enemiesSpawnedThisLevel = 0,
                     waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
                     waveTotalThisLevel = waveSizeFor(LevelFactory.difficultyTierFor(intent.startLevel)),
@@ -263,7 +263,7 @@ object GameReducer {
                 if (state.status == GameStatus.GameOver || state.status == GameStatus.Paused) {
                     state to emptyList()
                 } else {
-                    val laneCount = state.web.vertices.size
+                    val laneCount = state.web.laneCount
                     if (laneCount == 0) state to emptyList()
                     else {
                         val degreesPerLane = 360f / laneCount
@@ -285,7 +285,14 @@ object GameReducer {
                         var status = state.status
                         var isNewHighScore = state.isNewHighScore
                         val effects = mutableListOf<GameEffect>()
-                        if (lane != state.playerLane) {
+                        // Only while riding the rim. During a warp the player is *above* the tube
+                        // at `warpPlayerDepth`, diving toward the far end, and spikes are resolved
+                        // by the dive's own descent test in the Warping branch -- steering onto a
+                        // spiked lane at depth 0.99 is a line you might still clear, not a death.
+                        // Running this rim test there as well killed on lane entry, before the claw
+                        // had descended anywhere near the spike, and used a different rule
+                        // (>= 0.95) than the dive did (any length at all).
+                        if (lane != state.playerLane && state.status == GameStatus.Playing) {
                             val spikeLength = state.spikes[lane] ?: 0f
                             if (spikeLength >= SPIKE_DEATH_THRESHOLD) {
                                 lives = (lives - 1).coerceAtLeast(0)
@@ -353,8 +360,17 @@ object GameReducer {
                     2 -> {
                         val newScore = state.score + state.enemies.size * SUPERZAPPER_FULL_CLEAR_SCORE_PER_ENEMY
                         val newLives = (state.lives + extraLivesEarned(state.score, newScore)).coerceAtMost(MAX_LIVES)
+                        // One burst per enemy actually removed, exactly as a projectile kill emits
+                        // one. The zapper is the single loudest thing the player can do and was the
+                        // only kill in the game with no visual at all -- enemies simply vanished
+                        // between frames (Chapter 20).
+                        val effects = buildList {
+                            add(GameEffect.ZapperFiredAll)
+                            add(GameEffect.Vibrate(HapticPattern.Zapper))
+                            state.enemies.forEach { add(GameEffect.Burst(it.lane, it.depth, BurstKind.Enemy)) }
+                        }
                         state.copy(enemies = emptyList(), zapperCharges = 1, score = newScore, lives = newLives) to
-                            listOf(GameEffect.ZapperFiredAll)
+                            effects
                     }
                     // Random-kill use: flat 100 pts (spec.md §13) for using the charge, same amount
                     // whether or not there was an enemy on the field to actually remove.
@@ -362,12 +378,18 @@ object GameReducer {
                         val newScore = state.score + SUPERZAPPER_RANDOM_KILL_SCORE
                         val newLives = (state.lives + extraLivesEarned(state.score, newScore)).coerceAtMost(MAX_LIVES)
                         if (state.enemies.isEmpty()) {
-                            state.copy(zapperCharges = 0, score = newScore, lives = newLives) to listOf(GameEffect.ZapperFiredRandom)
+                            state.copy(zapperCharges = 0, score = newScore, lives = newLives) to
+                                listOf(GameEffect.ZapperFiredRandom, GameEffect.Vibrate(HapticPattern.Zapper))
                         } else {
                             val victimIndex = intent.randomSeed.mod(state.enemies.size)
+                            val victim = state.enemies[victimIndex]
                             val remainingEnemies = state.enemies.filterIndexed { index, _ -> index != victimIndex }
                             state.copy(enemies = remainingEnemies, zapperCharges = 0, score = newScore, lives = newLives) to
-                                listOf(GameEffect.ZapperFiredRandom)
+                                listOf(
+                                    GameEffect.ZapperFiredRandom,
+                                    GameEffect.Vibrate(HapticPattern.Zapper),
+                                    GameEffect.Burst(victim.lane, victim.depth, BurstKind.Enemy),
+                                )
                         }
                     }
                     else -> state to emptyList()
@@ -457,7 +479,7 @@ object GameReducer {
                                 tankerSpawnTimerSec = 5f,
                                 nextTankerSpawnLane = 0,
                                 fireCooldownSec = 0f,
-                                spikes = (0 until newWeb.vertices.size).associateWith { 0f },
+                                spikes = (0 until newWeb.laneCount).associateWith { 0f },
                                 enemiesSpawnedThisLevel = 0,
                                 waveEnemiesRemaining = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
                                 waveTotalThisLevel = waveSizeFor(LevelFactory.difficultyTierFor(newLevel)),
@@ -474,7 +496,7 @@ object GameReducer {
 
                     GameStatus.Playing -> {
 
-                    val laneCount = state.web.vertices.size
+                    val laneCount = state.web.laneCount
 
                     // 1. Move existing projectiles toward the center, despawn ones that arrived
                     val projectileSpeed = 3.33f  // depth units/sec -> full rim-to-center traverse in ~0.3s
@@ -657,7 +679,7 @@ object GameReducer {
                     var cooldown = (state.fireCooldownSec - dtSec).coerceAtLeast(0f)
                     var projectilesAfterSpawn: List<Projectile> = movedProjectiles
                     var nextId = state.nextProjectileId
-                    if (state.isFiring && cooldown <= 0f && state.web.vertices.isNotEmpty()) {
+                    if (state.isFiring && cooldown <= 0f && laneCount > 0) {
                         projectilesAfterSpawn = projectilesAfterSpawn + Projectile(id = nextId, lane = state.playerLane, depth = 1f)
                         nextId += 1
                         cooldown = fireRateSec

@@ -66,13 +66,18 @@ private class TubeProjection(
         return ringCenter + vertex * (baseRadius * perspectiveScale(depth))
     }
 
-    /** The two normalized rim vertices bounding lane `i`'s wedge. On a closed web this wraps; on an
-     * open one the final lane index reuses the last real segment rather than wrapping across the
-     * gap, which would draw a wedge through the middle of the opening. */
+    /** The two normalized rim vertices bounding lane `i`'s wedge. A closed web wraps its last lane
+     * back to vertex 0; an open one simply stops, because `WebShape.laneCount` already guarantees
+     * there is a real vertex pair for every lane index it admits.
+     *
+     * This used to clamp an out-of-range open lane onto the last real segment, which silently drew
+     * the extra lane that `vertices.size` invented on top of its neighbour -- two distinct
+     * gameplay lanes rendered as the same wedge (Chapter 20). The clamp stays only as a bounds
+     * guard; nothing should now reach it. */
     private fun laneCorners(lane: Int): Pair<Offset, Offset> {
         val n = web.vertices.size
         return if (web.closed) {
-            web.vertices[lane] to web.vertices[(lane + 1).mod(n)]
+            web.vertices[lane.mod(n)] to web.vertices[(lane + 1).mod(n)]
         } else {
             val a = lane.coerceIn(0, n - 2)
             web.vertices[a] to web.vertices[a + 1]
@@ -228,6 +233,7 @@ private fun DrawScope.drawTanker(center: Offset, along: Offset, across: Offset, 
 @Composable
 fun TubeRenderer(
     web: WebShape,
+    modifier: Modifier = Modifier,
     playerLane: Int = 0,
     projectiles: List<Projectile> = emptyList(),
     enemies: List<Enemy> = emptyList(),
@@ -239,13 +245,17 @@ fun TubeRenderer(
     invisibleWeb: Boolean = false,
     /** Decorative only -- see VisualFx.kt. Never read by any gameplay rule. */
     bursts: List<BurstFx> = emptyList(),
-    modifier: Modifier = Modifier,
 ) {
     Canvas(modifier) {
         if (web.vertices.isEmpty()) return@Canvas
 
         val minDim = min(size.width, size.height)
         val screenCenter = Offset(size.width / 2f, size.height / 2f)
+
+        // Entities are indexed by *lane*, and a lane is a wedge between two vertices -- which on an
+        // open web is one fewer than there are vertices. Bounds-checking against `vertices.indices`
+        // admitted a lane the projection had no wedge for.
+        val laneIndices = 0 until web.laneCount
 
         // The tube recedes upward: far ring near a vanishing point above center, near rim below it
         // -- the arrangement in every reference screenshot. Warping flies the camera into the tube.
@@ -301,7 +311,7 @@ fun TubeRenderer(
         // Spikes: a shaft up the middle of the lane with rungs, growing from the far end toward the
         // player -- so a long spike genuinely reaches down the tube at you.
         for ((laneIndex, spikeLength) in spikes) {
-            if (spikeLength <= 0f || laneIndex !in web.vertices.indices) continue
+            if (spikeLength <= 0f || laneIndex !in laneIndices) continue
             val across = projection.laneAxis(laneIndex).second
             val steps = 6
             var prev = projection.laneCenter(laneIndex, 0f)
@@ -318,7 +328,7 @@ fun TubeRenderer(
         // Projectiles: a bright dash across the lane, not a dot -- reads as a shot filling the lane
         // as it travels, the way the arcade's did.
         for (projectile in projectiles) {
-            if (projectile.lane !in web.vertices.indices) continue
+            if (projectile.lane !in laneIndices) continue
             val center = projection.laneCenter(projectile.lane, projectile.depth)
             val across = projection.laneAxis(projectile.lane).second
             val half = projection.laneWidth(projectile.lane, projectile.depth) * 0.3f
@@ -329,7 +339,7 @@ fun TubeRenderer(
         // Enemy shots: amber dashes closing on the player, deliberately the same visual language
         // as the player's green ones so the head-on collision reads as two shots meeting.
         for (bullet in enemyBullets) {
-            if (bullet.lane !in web.vertices.indices) continue
+            if (bullet.lane !in laneIndices) continue
             val center = projection.laneCenter(bullet.lane, bullet.depth)
             val across = projection.laneAxis(bullet.lane).second
             val half = projection.laneWidth(bullet.lane, bullet.depth) * 0.26f
@@ -339,7 +349,7 @@ fun TubeRenderer(
 
         // Enemies: each spans its lane wedge, sized by that wedge's on-screen width at its depth.
         for (enemy in enemies) {
-            if (enemy.lane !in web.vertices.indices) continue
+            if (enemy.lane !in laneIndices) continue
             val center = projection.laneCenter(enemy.lane, enemy.depth)
             val (along, across) = projection.laneAxis(enemy.lane)
             val halfW = (projection.laneWidth(enemy.lane, enemy.depth) * 0.42f)
@@ -375,7 +385,7 @@ fun TubeRenderer(
 
         // Player claw: straddles its whole lane. Normally on the near rim, but during a warp it
         // rides `playerDepth` down the tube, shrinking with perspective as it dives.
-        if (playerLane in web.vertices.indices) {
+        if (playerLane in laneIndices) {
             val (edgeA, edgeB) = projection.laneEdges(playerLane, playerDepth)
             val along = projection.laneAxis(playerLane).first
             drawClaw(edgeA, edgeB, along, entityCap, TempestColors.Magenta)
@@ -410,7 +420,7 @@ fun TubeRenderer(
         // Particle bursts. Projected through the same TubeProjection as everything else, so debris
         // from a kill at the far end is correctly small and correctly placed up the tube.
         for (burst in bursts) {
-            if (burst.lane !in web.vertices.indices) continue
+            if (burst.lane !in laneIndices) continue
             val origin = projection.laneCenter(burst.lane, burst.depth)
             val t = burst.progress
             // Ease-out: shards leave fast and coast, which reads as an explosion. Linear reads as

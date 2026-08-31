@@ -57,47 +57,18 @@ object LevelFactory {
     }
 
     /**
-     * Open (non-wrapping) web: `sides` vertices spread evenly across `spanDegrees` of arc,
-     * centered on angle 0, as unit-length direction vectors from the origin (same convention as
-     * circleWeb -- each lane still runs from its vertex to the shared center). closed = false, so
-     * lanes 0 and sides-1 are dead ends with no wraparound (spec.md §4).
-     */
-    fun openArcWeb(sides: Int, spanDegrees: Float): WebShape {
-        val vertices = mutableListOf<Offset>()
-        val spanRad = spanDegrees * PI / 180.0
-        val startRad = -spanRad / 2.0
-        val stepRad = if (sides > 1) spanRad / (sides - 1) else 0.0
-        for (i in 0 until sides) {
-            val angle = startRad + stepRad * i
-            vertices.add(Offset(cos(angle).toFloat(), sin(angle).toFloat()))
-        }
-        return WebShape(vertices, closed = false)
-    }
-
-    /**
-     * Closed star/cross silhouette: `points` outer tips at radius 1f alternating with `points`
-     * inner corners at `innerRadius`, `2 * points` vertices total, arranged counter-clockwise
-     * starting at angle 0. A wide `innerRadius` (e.g. 0.5f) with few points (4) reads more like a
-     * cross/plus than a sharp star -- same generator, just different parameters (spec.md §4).
-     */
-    fun starWeb(points: Int, innerRadius: Float = 0.4f): WebShape {
-        val vertices = mutableListOf<Offset>()
-        val totalVertices = points * 2
-        for (i in 0 until totalVertices) {
-            val angle = 2 * PI * i / totalVertices
-            val radius = if (i % 2 == 0) 1f else innerRadius
-            vertices.add(Offset((radius * cos(angle)).toFloat(), (radius * sin(angle)).toFloat()))
-        }
-        return WebShape(vertices, closed = true)
-    }
-
-    /**
      * Walks the outline described by `corners` and drops `lanes` vertices along it at equal arc
      * length, so lane density is a property of the *level*, not of how many corners its silhouette
      * happens to have. This is what lets a square and a 16-gon both play with 16 lanes.
      *
      * Results are normalized so the furthest vertex sits at radius 1f, keeping every shape the same
      * on-screen size regardless of its geometry.
+     *
+     * `lanes` means **lanes**, in both topologies -- which is why an open outline is sampled at
+     * `lanes + 1` vertices rather than `lanes`. A lane is the wedge between two adjacent vertices;
+     * a closed loop closes, so n vertices bound n wedges, while an open run of n vertices bounds
+     * only n - 1. Sampling both at `lanes` gave every open field one lane more than it had wedges
+     * to draw it in (see `WebShape.laneCount`, Chapter 20).
      */
     fun outlineWeb(corners: List<Offset>, lanes: Int, closed: Boolean = true): WebShape {
         require(corners.size >= 2) { "an outline needs at least 2 corners" }
@@ -111,14 +82,15 @@ object LevelFactory {
         val lengths = edges.map { (a, b) -> (b - a).getDistance() }
         val perimeter = lengths.sum()
 
-        // A closed outline's last sample must not land back on the first, so it gets `lanes`
-        // steps around the loop; an open one spans corner-to-corner in `lanes - 1` steps.
-        val step = perimeter / if (closed) lanes else (lanes - 1)
+        // One step per lane either way; an open outline just takes one extra sample so that its
+        // final step lands on the far end instead of wrapping back to the start.
+        val vertexCount = if (closed) lanes else lanes + 1
+        val step = perimeter / lanes
 
         val vertices = mutableListOf<Offset>()
         var edgeIndex = 0
         var distanceIntoEdge = 0f
-        repeat(lanes) { i ->
+        repeat(vertexCount) { i ->
             var remaining = step * i - (0 until edgeIndex).sumOf { lengths[it].toDouble() }.toFloat()
             // Advance across whole edges until the remainder fits inside the current one.
             while (edgeIndex < edges.size - 1 && remaining > lengths[edgeIndex]) {

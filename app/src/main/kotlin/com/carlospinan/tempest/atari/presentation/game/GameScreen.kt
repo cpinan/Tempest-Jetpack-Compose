@@ -125,14 +125,12 @@ fun GameScreen(
             when (effect) {
                 is GameEffect.SaveHighScore -> viewModel.highScoreRepository.submitHighScore(effect.score, effect.initials)
                 GameEffect.RequestExitToMenu -> onExitToMenu()
-                GameEffect.ZapperFiredAll -> {
-                    viewModel.soundEngine.play(SoundId.SuperzapperFull)
-                    vibrator?.vibrate(VibrationEffect.createOneShot(80L, VibrationEffect.DEFAULT_AMPLITUDE))
-                }
-                GameEffect.ZapperFiredRandom -> {
-                    viewModel.soundEngine.play(SoundId.SuperzapperRandom)
-                    vibrator?.vibrate(VibrationEffect.createOneShot(80L, VibrationEffect.DEFAULT_AMPLITUDE))
-                }
+                // Sound only. The haptic arrives as its own Vibrate(HapticPattern.Zapper) effect,
+                // rather than being hand-rolled here with a duplicate duration -- that branch of
+                // HapticPattern existed for eight chapters with nothing able to emit it, so the
+                // one control it named was the one control that never fired (Chapter 20).
+                GameEffect.ZapperFiredAll -> viewModel.soundEngine.play(SoundId.SuperzapperFull)
+                GameEffect.ZapperFiredRandom -> viewModel.soundEngine.play(SoundId.SuperzapperRandom)
                 is GameEffect.PlaySound -> viewModel.soundEngine.play(effect.id)
                 is GameEffect.Vibrate -> {
                     val durationMs = when (effect.pattern) {

@@ -5,36 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LevelFactoryTest {
-    @Test
-    fun `starWeb with 5 points produces 10 vertices and is closed`() {
-        val web = LevelFactory.starWeb(points = 5)
-
-        assertEquals(10, web.vertices.size)
-        assertEquals(true, web.closed)
-    }
-
-    @Test
-    fun `starWeb alternates outer radius 1f and the default inner radius 0f4 by vertex index`() {
-        val web = LevelFactory.starWeb(points = 5)
-
-        for (i in web.vertices.indices) {
-            val vertex = web.vertices[i]
-            val magnitude = kotlin.math.sqrt(vertex.x * vertex.x + vertex.y * vertex.y)
-            val expected = if (i % 2 == 0) 1f else 0.4f
-            assertEquals(expected, magnitude, 0.001f)
-        }
-    }
-
-    @Test
-    fun `starWeb respects a custom innerRadius parameter`() {
-        val web = LevelFactory.starWeb(points = 4, innerRadius = 0.5f)
-
-        assertEquals(8, web.vertices.size)
-        // odd indices are the inner corners
-        val innerVertex = web.vertices[1]
-        val magnitude = kotlin.math.sqrt(innerVertex.x * innerVertex.x + innerVertex.y * innerVertex.y)
-        assertEquals(0.5f, magnitude, 0.001f)
-    }
+    // The three `starWeb` tests that used to open this file are gone with the function itself.
+    // `starWeb` and `openArcWeb` were superseded by `outlineWeb` in Chapter 12 and unreferenced by
+    // any shape in the roster from then on -- but they still had tests, so they still compiled,
+    // and a green suite reported coverage of code the game never ran (Chapter 20). Star geometry is
+    // now covered where it is actually used: `starCorners` feeding `outlineWeb` as level 13.
 
     @Test
     fun `webFor produces 16 geometrically distinct shapes across levels 1 through 16`() {
@@ -57,10 +32,36 @@ class LevelFactoryTest {
         (1..16).forEach { level ->
             val web = LevelFactory.webFor(level)
             assertTrue(
-                "level $level has only ${web.vertices.size} lanes",
-                web.vertices.size >= 14,
+                "level $level has only ${web.laneCount} lanes",
+                web.laneCount >= 14,
             )
         }
+    }
+
+    @Test
+    fun `every lane on every roster shape has a wedge of its own to be drawn in`() {
+        // The renderer draws lane i as the wedge between vertex i and vertex i+1. A closed loop
+        // supplies n wedges from n vertices; an open run supplies only n-1. Before Chapter 20 both
+        // were sampled at `lanes` vertices, so every open field carried one lane with no wedge --
+        // the renderer clamped it onto its neighbour and two distinct lanes became one place on
+        // screen. This asserts the invariant directly, on every shape the game can produce.
+        (1..16).forEach { level ->
+            val web = LevelFactory.webFor(level)
+            val wedges = if (web.closed) web.vertices.size else web.vertices.size - 1
+            assertEquals("level $level", wedges, web.laneCount)
+        }
+    }
+
+    @Test
+    fun `an open field is sampled at one more vertex than it has lanes`() {
+        val flatLine = LevelFactory.outlineWeb(LevelFactory.flatLineCorners(), lanes = 15, closed = false)
+
+        assertEquals(15, flatLine.laneCount)
+        assertEquals(16, flatLine.vertices.size)
+        // Both endpoints of the outline are reached: the extra sample lands on the far end rather
+        // than stopping a lane short of it.
+        assertEquals(-1f, flatLine.vertices.first().x, 0.001f)
+        assertEquals(1f, flatLine.vertices.last().x, 0.001f)
     }
 
     @Test
@@ -131,7 +132,10 @@ class LevelFactoryTest {
     fun `generated shapes keep the standard lane count and stay inside a usable radius`() {
         for (level in 100..160) {
             val web = LevelFactory.webFor(level)
-            assertEquals("level $level lane count", 16, web.vertices.size)
+            // laneCount, not vertices.size: a generated open field carries 17 vertices to bound
+            // its 16 lanes, and asserting on the vertex count would have quietly demanded the
+            // off-by-one this chapter removed.
+            assertEquals("level $level lane count", 16, web.laneCount)
             web.vertices.forEach { v ->
                 val r = kotlin.math.hypot(v.x, v.y)
                 // The radius clamp in randomWeb guarantees a minimum tube width; without it a deep

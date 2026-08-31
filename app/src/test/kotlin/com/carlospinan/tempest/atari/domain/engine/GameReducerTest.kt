@@ -113,7 +113,9 @@ class GameReducerTest {
 
     @Test
     fun `Open web clamps at boundary lanes without wrapping`() {
-        // Create an open web with 4 lanes
+        // 4 vertices, open: 3 lanes, because a lane is the wedge BETWEEN two vertices and an open
+        // run of 4 has only 3 gaps. This used to read as 4 lanes, which is the off-by-one
+        // Chapter 20 removed -- the fourth lane had no wedge and rendered on top of the third.
         val openWeb = WebShape(
             vertices = listOf(
                 Offset(1f, 0f),
@@ -123,13 +125,14 @@ class GameReducerTest {
             ),
             closed = false
         )
-        val degreesPerLane = 360f / 4f  // 90f
-        val initial = GameState(web = openWeb, playerLane = 3, dragAccumulatorDeg = 0f)
+        assertEquals(3, openWeb.laneCount)
+        val degreesPerLane = 360f / 3f
+        val initial = GameState(web = openWeb, playerLane = 2, dragAccumulatorDeg = 0f)
 
         // Try to drag forward past the boundary
         val (result, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
 
-        assertEquals(3, result.playerLane)  // stays at boundary
+        assertEquals(2, result.playerLane)  // stays at boundary
         assertEquals(0f, result.dragAccumulatorDeg)  // accumulator resets to avoid lag
     }
 
@@ -144,17 +147,17 @@ class GameReducerTest {
             ),
             closed = false
         )
-        val degreesPerLane = 360f / 4f
-        val initial = GameState(web = openWeb, playerLane = 3, dragAccumulatorDeg = 0f)
+        val degreesPerLane = 360f / 3f
+        val initial = GameState(web = openWeb, playerLane = 2, dragAccumulatorDeg = 0f)
 
         // First drag tries to go past boundary
         val (afterBoundary, _) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
-        assertEquals(3, afterBoundary.playerLane)
+        assertEquals(2, afterBoundary.playerLane)
 
         // Second drag goes in reverse direction
         val (result, _) = GameReducer.reduce(afterBoundary, GameIntent.Drag(deltaAngleDeg = -degreesPerLane))
 
-        assertEquals(2, result.playerLane)  // moves back without pent-up lag
+        assertEquals(1, result.playerLane)  // moves back without pent-up lag
     }
 
     // === Phase 5 Projectile Tests ===
@@ -811,8 +814,11 @@ class GameReducerTest {
     // === Phase 8 Warp Tests ===
 
     @Test
-    fun `Real LevelFactory openArcWeb clamps at both boundary lanes without wrapping`() {
-        val web = LevelFactory.openArcWeb(sides = 10, spanDegrees = 270f)
+    fun `A real open-field web clamps at both boundary lanes without wrapping`() {
+        // 10 lanes from a real roster shape (the flat line, level 11), not from a helper that only
+        // the tests used.
+        val web = LevelFactory.outlineWeb(LevelFactory.flatLineCorners(), lanes = 10, closed = false)
+        assertEquals(10, web.laneCount)
         val degreesPerLane = 360f / 10f  // 36f, same convention as existing open-web tests
 
         // Try to drag past the last lane (index 9)
@@ -1122,7 +1128,17 @@ class GameReducerTest {
 
         assertEquals(emptyList<Enemy>(), result.enemies)
         assertEquals(1, result.zapperCharges)
-        assertEquals(listOf(GameEffect.ZapperFiredAll), effects)
+        // Event, haptic, then one burst per enemy actually removed -- the zapper used to clear the
+        // field with no visual at all (Chapter 20).
+        assertEquals(
+            listOf(
+                GameEffect.ZapperFiredAll,
+                GameEffect.Vibrate(HapticPattern.Zapper),
+                GameEffect.Burst(0, 0.5f, BurstKind.Enemy),
+                GameEffect.Burst(3, 0.2f, BurstKind.Enemy),
+            ),
+            effects,
+        )
     }
 
     @Test
@@ -1142,7 +1158,14 @@ class GameReducerTest {
         assertEquals(2, result.enemies.size)
         assertEquals(false, result.enemies.any { it.id == 2L })  // seed 1 % 3 enemies -> index 1 -> id 2 removed
         assertEquals(0, result.zapperCharges)
-        assertEquals(listOf(GameEffect.ZapperFiredRandom), effects)
+        assertEquals(
+            listOf(
+                GameEffect.ZapperFiredRandom,
+                GameEffect.Vibrate(HapticPattern.Zapper),
+                GameEffect.Burst(3, 0.2f, BurstKind.Enemy),  // the enemy it actually killed
+            ),
+            effects,
+        )
     }
 
     @Test
@@ -1169,7 +1192,11 @@ class GameReducerTest {
 
         assertEquals(emptyList<Enemy>(), result.enemies)
         assertEquals(0, result.zapperCharges)
-        assertEquals(listOf(GameEffect.ZapperFiredRandom), effects)
+        // No enemy, so no burst -- the charge is still spent, and still felt.
+        assertEquals(
+            listOf(GameEffect.ZapperFiredRandom, GameEffect.Vibrate(HapticPattern.Zapper)),
+            effects,
+        )
     }
 
     @Test
@@ -2214,14 +2241,21 @@ class GameReducerTest {
     }
 
     @Test
-    fun `ZapperPressed's own effects are unchanged by this phase -- still exactly ZapperFiredAll or ZapperFiredRandom`() {
+    fun `ZapperPressed on an empty field emits its event and haptic but no bursts`() {
+        // Bursts are per enemy removed, so an empty field must not manufacture one.
         val fullCharge = GameState(status = GameStatus.Playing, zapperCharges = 2)
         val (_, effectsFull) = GameReducer.reduce(fullCharge, GameIntent.ZapperPressed(randomSeed = 0))
-        assertEquals(listOf(GameEffect.ZapperFiredAll), effectsFull)
+        assertEquals(
+            listOf(GameEffect.ZapperFiredAll, GameEffect.Vibrate(HapticPattern.Zapper)),
+            effectsFull,
+        )
 
         val oneCharge = GameState(status = GameStatus.Playing, zapperCharges = 1, enemies = emptyList())
         val (_, effectsOne) = GameReducer.reduce(oneCharge, GameIntent.ZapperPressed(randomSeed = 0))
-        assertEquals(listOf(GameEffect.ZapperFiredRandom), effectsOne)
+        assertEquals(
+            listOf(GameEffect.ZapperFiredRandom, GameEffect.Vibrate(HapticPattern.Zapper)),
+            effectsOne,
+        )
     }
 
     // === Pulsar tests (one shared phase clock, and they climb) ===
@@ -2571,6 +2605,57 @@ class GameReducerTest {
 
         assertEquals(3, result.lives)
         assertEquals(GameStatus.Warping, result.status)
+    }
+
+    @Test
+    fun `Steering onto a spiked lane during the dive does NOT trigger the rim spike death`() {
+        // The rim rule ("a spike >= 0.95 on the lane you steer into costs a life") describes a claw
+        // sitting ON the rim. During a warp the claw is at warpPlayerDepth, descending, and the
+        // Warping branch already owns spike resolution -- it strikes when the dive actually
+        // descends into the spike's tip. Running both meant entering the lane was instantly fatal
+        // at depth 0.99, above a spike the player might still have cleared, on a different
+        // threshold than the dive used (Chapter 20).
+        val web = LevelFactory.circleWeb(sides = 16)
+        val degreesPerLane = 360f / 16f
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Warping,
+            playerLane = 0,
+            dragAccumulatorDeg = 0f,
+            warpTimerSec = WARP_DURATION_SEC,
+            warpPlayerDepth = 0.99f,       // barely off the rim, nowhere near the spike's tip
+            spikes = (0..15).associateWith { 0f }.toMutableMap().apply { set(1, 0.97f) },
+            lives = 3,
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.Drag(deltaAngleDeg = degreesPerLane))
+
+        assertEquals(1, result.playerLane)   // steering itself still works mid-dive
+        assertEquals(3, result.lives)
+        assertEquals(GameStatus.Warping, result.status)
+        assertEquals(emptyList<GameEffect>(), effects)
+    }
+
+    @Test
+    fun `The dive still kills on that same spiked lane once the descent reaches it`() {
+        // The other half of the fix: the penalty was moved, not deleted. Same lane, same spike --
+        // the dive's own descent test is what resolves it.
+        val web = LevelFactory.circleWeb(sides = 16)
+        val initial = GameState(
+            web = web,
+            status = GameStatus.Warping,
+            playerLane = 1,
+            lives = 3,
+            lastFrameTimeNanos = 1_000_000_000L,
+            warpTimerSec = WARP_DURATION_SEC * 0.97f,  // next tick descends past 0.97
+            warpPlayerDepth = 0.98f,
+            spikes = mapOf(1 to 0.97f),
+        )
+
+        val (result, effects) = GameReducer.reduce(initial, GameIntent.Tick(frameTimeNanos = 1_016_666_667L))
+
+        assertEquals(2, result.lives)
+        assertTrue(effects.contains(GameEffect.PlaySound(SoundId.PlayerCapture)))
     }
 
     @Test
