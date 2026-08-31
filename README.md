@@ -4,12 +4,22 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF.svg)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Compose-BOM%202024.10.01-4285F4.svg)](https://developer.android.com/jetpack/compose)
 [![minSdk](https://img.shields.io/badge/minSdk-26-3DDC84.svg)](https://developer.android.com)
+[![Release](https://img.shields.io/badge/release-v1.0.0-ff4fc0.svg)](https://github.com/cpinan/Tempest-Jetpack-Compose/releases/latest)
 
 A study rebuild of Atari's **Tempest** (1981) for Android, written in Kotlin with Jetpack Compose.
 The tube, the claw, the flipping enemies and the dive between levels are all drawn as vectors on a
 `Canvas` and driven by a single pure function.
 
 Open source under the [MIT licence](LICENSE).
+
+## ▶️ Play it
+
+**[Download the APK — v1.0.0](https://github.com/cpinan/Tempest-Jetpack-Compose/releases/latest)**
+(`10000-1.0.0-release.apk`, 7.4 MB, Android 8.0+)
+
+Sideloading an APK means allowing installs from your browser or file manager; Android will ask
+once. The build is signed with the project's own release key, so a later update installs over it.
+It is not on Google Play.
 
 > **Demonstration project.** *Tempest* is Atari's trademark and this is not affiliated with,
 > authorized by or endorsed by them. No original Atari code, ROM data or artwork is included here.
@@ -19,7 +29,7 @@ Open source under the [MIT licence](LICENSE).
 
 **➡️ [Read it online](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html)**
 
-This repository exists to be *read*, not just run. The tutorial is a 20-chapter course that builds
+This repository exists to be *read*, not just run. The tutorial is a 21-chapter course that builds
 the whole app from an empty Android Studio project — and every chapter was written from the real,
 reviewed code **after** that phase actually shipped, so it documents what happened rather than what
 was planned.
@@ -31,12 +41,13 @@ wrong turns in, because the wrong turns are where the transferable lessons are:
 - **[Where decorative state belongs](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-18)** — adding particles, screen shake and bloom without putting a single new field in `GameState`.
 - **[One unfamiliar phone](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-19)** — nineteen phases on Pixels and emulators; ten minutes on a Motorola foldable found four real bugs.
 - **[Reading a disassembly](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-16)** — finding the mechanics we had silently invented, and why its *behaviour* was worth copying but its *numbers* were not.
+- **[The review before the release](https://cpinan.github.io/Tempest-Jetpack-Compose/tutorial.html#phase-20)** — a lane the game let you steer into that the renderer had nowhere to draw, sitting under 162 green tests because two of them asserted it.
 
 Useful if you want to see MVI hold up under something harder than a list screen, or Compose `Canvas`
 pushed past charts and progress bars into a 60-plus-fps game loop.
 
 <details>
-<summary><b>All 20 chapters</b></summary>
+<summary><b>All 21 chapters</b></summary>
 
 | # | Chapter | # | Chapter |
 |---|---|---|---|
@@ -51,6 +62,7 @@ pushed past charts and progress bars into a 60-plus-fps game loop.
 | 08 | Warp transition + second web shape | 17 | The control bug you can't see |
 | | | 18 | Making it feel like something |
 | | | 19 | One unfamiliar phone |
+| | | 20 | The review before the release |
 
 </details>
 
@@ -156,9 +168,24 @@ git clone https://github.com/cpinan/Tempest-Jetpack-Compose.git
 cd Tempest-Jetpack-Compose
 
 ./gradlew installDebug          # build + install to a connected device
-./gradlew build                 # compile, lint, and 162 JVM tests
+./gradlew build                 # compile, lint, and 163 JVM tests
 ./gradlew connectedDebugAndroidTest   # 8 instrumented tests (needs a device)
+./gradlew assembleRelease       # release APK -> app/build/outputs/apk/release/
 ```
+
+`assembleRelease` works on a fresh clone and produces an **unsigned** APK: signing is read from a
+git-ignored `keystore.properties` at the repo root, and when that file is absent no signing config
+is created at all rather than failing configuration. To sign your own build, create one:
+
+```properties
+storeFile=/absolute/path/to/your.jks
+storePassword=…
+keyAlias=…
+keyPassword=…
+```
+
+Release artefacts are named `<versionCode>-<versionName>-<buildType>.apk`, so a folder of them
+sorts and every file states the version code it carries.
 
 Requires JDK 17. `minSdk 26`, `compileSdk`/`targetSdk 35`, AGP 8.7.2, Kotlin 2.0.21,
 Compose BOM 2024.10.01.
@@ -209,6 +236,10 @@ Recorded honestly rather than quietly:
 - **Portrait only.** The tube assumes a vertical vanishing point with the HUD above and controls
   below; landscape is locked out rather than laid out.
 - Attract mode and a top-ten score table are unbuilt. See `progress.md`.
+- **v1.0.0's four fixes are not device-confirmed.** The Chapter 20 review corrected a phantom lane
+  on the six open-field shapes, a duplicated spike rule during the warp, a haptic pattern nothing
+  could emit and a superzapper that cleared the field with no particles. All four are covered by
+  tests; none has been played on hardware, and the lane fix changes what six levels look like.
 
 ---
 
@@ -222,7 +253,7 @@ If you change gameplay, keep the two rules the codebase runs on: the reducer sta
 and randomness stay *inputs* rather than calls. Both suites should be green before a PR:
 
 ```bash
-./gradlew build                       # 162 JVM tests
+./gradlew build                       # 163 JVM tests
 ./gradlew connectedDebugAndroidTest   # 8 instrumented tests
 ```
 

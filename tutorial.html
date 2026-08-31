@@ -332,8 +332,8 @@
 
     <div class="progress-rail">
       <div class="rail-label">Progress</div>
-      <div class="rail-meter"><span style="width:47%"></span></div>
-      <div class="rail-count" style="margin-bottom:14px;">20 / 20 chapters written</div>
+      <div class="rail-meter"><span style="width:100%"></span></div>
+      <div class="rail-count" style="margin-bottom:14px;">21 / 21 chapters written</div>
 
       <a class="nav-item" data-status="done" href="#intro"><span class="dot"></span><span><span class="num">—</span>How this course works</span></a>
       <a class="nav-item" data-status="done" href="#phase-0"><span class="dot"></span><span><span class="num">00</span>Project setup</span></a>
@@ -356,6 +356,7 @@
       <a class="nav-item" data-status="done" href="#phase-17"><span class="dot"></span><span><span class="num">17</span>The control bug you can't see</span></a>
       <a class="nav-item" data-status="done" href="#phase-18"><span class="dot"></span><span><span class="num">18</span>Making it feel like something</span></a>
       <a class="nav-item" data-status="done" href="#phase-19"><span class="dot"></span><span><span class="num">19</span>One unfamiliar phone</span></a>
+      <a class="nav-item" data-status="done" href="#phase-20"><span class="dot"></span><span><span class="num">20</span>Review, and the release</span></a>
     </div>
 
     <div class="sidebar-foot">
@@ -366,7 +367,7 @@
 
   <main>
     <div class="content-col intro-block" id="intro">
-      <div class="kicker">Course · 20 chapters · MIT licensed</div>
+      <div class="kicker">Course · 21 chapters · MIT licensed</div>
       <h1>Tempest, From Scratch</h1>
       <p class="lede">
         A chapter-by-chapter walkthrough of building a playable Tempest-style tube shooter in Kotlin
@@ -381,8 +382,9 @@
       <p class="lede">
         Which means <strong>the wrong turns are still in it</strong>. A control that ran at double
         speed on a 120Hz phone and looked perfect on every emulator. A test that passed for the wrong
-        reason. Help text describing behaviour the code had deleted two chapters earlier. Those are
-        the parts that transfer to whatever you are actually building.
+        reason. Help text describing behaviour the code had deleted two chapters earlier. A lane the
+        game let you steer into that the renderer had nowhere to draw. Those are the parts that
+        transfer to whatever you are actually building.
       </p>
 
       <div class="how-it-works">
@@ -394,10 +396,11 @@
           <li><strong>Chapters 09–14</strong> make it a game: game over and persistence, the
               superzapper, the full five-enemy roster, every web shape, audio and haptics, and a
               readability pass driven by actually playing it.</li>
-          <li><strong>Chapters 15–19</strong> are where it gets interesting: a pseudo-3D rewrite, a
+          <li><strong>Chapters 15–20</strong> are where it gets interesting: a pseudo-3D rewrite, a
               real disassembly compared against our invented rules, a frame-rate bug in the controls,
-              particles and bloom added without touching game state, and four defects that one
-              unfamiliar phone found in ten minutes.</li>
+              particles and bloom added without touching game state, four defects that one
+              unfamiliar phone found in ten minutes — and a full code review that found four more,
+              including one the test suite had been asserting as correct.</li>
           <li>Each chapter ends with a <em>Done when</em> checklist and a <em>Verified</em> note
               recording what was actually confirmed — and, just as often, what was not.</li>
         </ol>
@@ -3941,6 +3944,284 @@ android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|ke
             <li>Losing focus mid-press cannot leave a direction or the fire button held.</li>
             <li>Decorative effects are cleared on a level change and frozen while paused.</li>
             <li>No help text describes behaviour the code no longer has.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= PHASE 20 ================= -->
+    <section class="phase" id="phase-20">
+      <div class="phase-head">
+        <div class="phase-eyebrow">
+          <span>Chapter 20</span>
+          <span class="status-chip done">done</span>
+        </div>
+        <h2>The review before the release</h2>
+        <p class="phase-goal">Nineteen chapters, 162 green tests, and a full read of the source
+          still found four defects — one of them wrong on six levels out of sixteen, for eight
+          chapters, in plain sight. Then the part nobody writes down: making a signed APK someone
+          else can install.</p>
+      </div>
+
+      <div class="content-col">
+        <h3>Green tests are not a review</h3>
+        <p>
+          Every previous chapter was driven by <em>building</em> something. This one was driven by
+          reading what had already been built: about 7,300 lines across the reducer, the renderer,
+          the UI and the suites. Nothing was broken. Everything compiled, every test passed, the
+          game played. The four findings below all survived that.
+        </p>
+        <p class="dim">
+          Worth stating plainly, because it is the lesson: a passing suite tells you the code does
+          what the tests say. It cannot tell you the tests describe the right thing — and finding
+          #1 is a case where the test asserted the bug.
+        </p>
+
+        <h3>1. The lane that had no wedge</h3>
+        <p>
+          Since Chapter 15 the renderer has drawn <strong>lane <code>i</code> as the wedge between
+          vertex <code>i</code> and vertex <code>i+1</code></strong>. The domain, since Chapter 4,
+          has taken its lane count from <code>web.vertices.size</code>. Those two statements are
+          only compatible on a <em>closed</em> web.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <tr><th>Web</th><th>Vertices</th><th>Wedges between them</th><th>Lanes the reducer used</th></tr>
+            <tr><td>Circle (closed)</td><td>16</td><td>16 — it wraps</td><td>16 ✓</td></tr>
+            <tr><td>Flat line (open)</td><td>15</td><td>14 — it stops</td><td>15 ✗</td></tr>
+          </table>
+        </div>
+        <p>
+          Six of the sixteen shapes are open fields: V, steps, U, flat line, W and fan. On every one
+          of them the game had one lane more than there was geometry to draw it in. The renderer,
+          asked for a wedge that did not exist, clamped:
+        </p>
+        <pre><code>// before -- the last open lane silently borrows its neighbour's wedge
+val a = lane.coerceIn(0, n - 2)
+web.vertices[a] to web.vertices[a + 1]</code></pre>
+        <p>
+          So the last two lanes of every open field rendered as <strong>the same place on
+          screen</strong>. Steer between them and the claw did not move. An enemy on the phantom
+          lane drew directly on top of one on the real lane, and shooting the thing you could see
+          missed the thing that was there.
+        </p>
+        <p>
+          The fix is one derived property, and it belongs on the shape rather than at each call
+          site, because every disagreement about lane count came from each caller deciding for
+          itself:
+        </p>
+        <pre><code>data class WebShape(val vertices: List&lt;Offset&gt;, val closed: Boolean) {
+    /** A lane is the wedge BETWEEN two vertices. A closed web wraps, so n vertices bound n
+     *  wedges; an open one does not, so n vertices bound only n - 1. */
+    val laneCount: Int
+        get() = if (closed) vertices.size else (vertices.size - 1).coerceAtLeast(0)
+}</code></pre>
+        <p>
+          …and the generator now samples an open outline at one extra vertex, so that
+          <code>lanes</code> means lanes in both topologies rather than meaning lanes on a circle
+          and vertices on a line:
+        </p>
+        <pre><code>val vertexCount = if (closed) lanes else lanes + 1
+val step = perimeter / lanes</code></pre>
+
+        <h3>Why 162 tests did not catch it</h3>
+        <p>
+          Because two of them asserted it. This is the fixture the open-web movement tests were
+          built on, and its comment is the bug written down:
+        </p>
+        <pre><code>// Create an open web with 4 lanes
+val openWeb = WebShape(
+    vertices = listOf(Offset(1f,0f), Offset(0f,1f), Offset(-1f,0f), Offset(0f,-1f)),
+    closed = false,
+)
+val degreesPerLane = 360f / 4f</code></pre>
+        <p>
+          Four vertices, open: <strong>three</strong> lanes. The test asserted clamping at index 3,
+          which the reducer duly did, so it passed — it just passed about a lane that could never be
+          drawn. A test written from the same mental model as the code cannot falsify that model.
+        </p>
+        <p>
+          The replacement asserts the <em>invariant</em> instead of a remembered number, over every
+          shape the game can produce:
+        </p>
+        <pre><code>(1..16).forEach { level ->
+    val web = LevelFactory.webFor(level)
+    val wedges = if (web.closed) web.vertices.size else web.vertices.size - 1
+    assertEquals("level $level", wedges, web.laneCount)
+}</code></pre>
+        <p class="dim">
+          Generated levels (100+) were checked with <code>assertEquals(16, web.vertices.size)</code>
+          — the same wrong quantity. It now asserts <code>web.laneCount</code>, which is the thing
+          the game actually consumes.
+        </p>
+
+        <h3>2. Two rules for one hazard</h3>
+        <p>
+          Chapter 16 moved spike death out of the level transition and into the dive: you keep
+          steering all the way down, and a spike kills you when you descend into it. The
+          <em>rim</em> rule from Chapter 7 — steer onto a lane whose spike is ≥ 0.95 and lose a life
+          — was never gated on that, so both ran during a warp.
+        </p>
+        <pre><code>// before: any status except GameOver/Paused, including Warping
+if (lane != state.playerLane) {
+    val spikeLength = state.spikes[lane] ?: 0f
+    if (spikeLength >= SPIKE_DEATH_THRESHOLD) { /* lose a life */ }</code></pre>
+        <p>
+          During a dive the claw is at <code>warpPlayerDepth</code>, above the tube, descending.
+          Steering onto a spiked lane at depth 0.99 killed <em>on lane entry</em> — nowhere near the
+          spike's tip, on a line the player might well have cleared, and on a different threshold
+          (≥ 0.95) than the dive's own test (any length at all). Two rules, one hazard, disagreeing.
+        </p>
+        <pre><code>if (lane != state.playerLane &amp;&amp; state.status == GameStatus.Playing) {</code></pre>
+        <p class="dim">
+          The penalty was not deleted, only returned to its owner. Both halves are now pinned: one
+          test proves steering onto that lane mid-dive is survivable, its neighbour proves the dive
+          still kills on the same lane once the descent reaches the spike.
+        </p>
+
+        <h3>3. The effect nothing could emit</h3>
+        <p>
+          <code>HapticPattern</code> has had two values since Chapter 13. Grep for the second one:
+        </p>
+        <pre><code>$ grep -rn "HapticPattern.Zapper" app/src
+GameScreen.kt:140:    HapticPattern.Zapper -> 80L</code></pre>
+        <p>
+          One hit, and it is the <code>when</code> branch that maps the pattern to a duration. The
+          reducer never emitted it; the zapper's buzz was hand-rolled at the call site with a
+          duplicated <code>80L</code>. The one control the enum named was the one control it never
+          drove — a whole branch of a sealed contract, unreachable, for eight chapters.
+        </p>
+        <p>
+          The same press had a louder problem. Every kill in the game emits a
+          <code>GameEffect.Burst</code>, which Chapter 18 turns into flying debris — except the
+          superzapper, which cleared the entire field and emitted nothing. Enemies vanished between
+          frames. <code>VisualFx.kt</code> even documented the burst storm it was never sent:
+        </p>
+        <pre><code>/** Hard ceiling on simultaneous bursts. A superzapper full-clear emits one per enemy in a
+ *  single tick, so this is a real case, not a theoretical one. */
+private val maxBursts = 24</code></pre>
+        <p>
+          A comment describing behaviour that did not exist — the third time this project has caught
+          that, after the Enemy Codex in Chapter 17 and the How To Play screen in Chapter 19. Now it
+          is true:
+        </p>
+        <pre><code>val effects = buildList {
+    add(GameEffect.ZapperFiredAll)
+    add(GameEffect.Vibrate(HapticPattern.Zapper))
+    state.enemies.forEach { add(GameEffect.Burst(it.lane, it.depth, BurstKind.Enemy)) }
+}</code></pre>
+
+        <h3>4. Tests keeping dead code alive</h3>
+        <p>
+          <code>LevelFactory.starWeb</code> and <code>LevelFactory.openArcWeb</code> were superseded
+          by <code>outlineWeb</code> in Chapter 12 and referenced by no shape in the roster from
+          then on. They survived anyway, because they still had tests — four of them, all green.
+        </p>
+        <p class="dim">
+          Coverage of code the game never runs reads exactly like coverage of code it does. Both
+          functions are gone; the tests that referred to them went with them, and the one reducer
+          test that only wanted <em>an open web</em> now builds one from the flat line, which is an
+          actual level.
+        </p>
+
+        <h3>Shipping it: the part that is not in the game</h3>
+        <p>
+          Nineteen chapters produced something that ran on the author's phone via
+          <code>./gradlew installDebug</code>. That is not a build another person can install. Four
+          things stood between the two.
+        </p>
+
+        <h4>A version that means something</h4>
+        <p>
+          <code>versionCode = 1, versionName = "0.1"</code> had never moved. The scheme now derives
+          one from the other, so the code can be checked by hand at the moment it matters:
+        </p>
+        <pre><code>// MAJOR*10000 + MINOR*100 + PATCH -> 1.0.0 is 10000
+versionCode = 10000
+versionName = "1.0.0"</code></pre>
+
+        <h4>Signing, without committing a key</h4>
+        <p>
+          The credentials live in a git-ignored <code>keystore.properties</code> pointing at a
+          keystore stored outside the repository entirely. The configuration reads it
+          <em>if it exists</em>, which matters more than it looks:
+        </p>
+        <pre><code>val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { load(it) }
+}
+// …
+release { signingConfig = signingConfigs.findByName("release") }</code></pre>
+        <p class="dim">
+          On a fresh clone there is no properties file, no signing config is created, and
+          <code>findByName</code> returns null — so the release variant builds <em>unsigned</em>
+          rather than failing configuration. Anyone can clone this repository and build every
+          variant without owning the key. A <code>signingConfigs.getByName("release")</code> there
+          would have made the project un-buildable for every reader of the tutorial it ships with.
+        </p>
+
+        <h4>A filename that carries the one fact that has to be right</h4>
+        <pre><code>applicationVariants.all {
+    outputs.all {
+        (this as BaseVariantOutputImpl).outputFileName = "$versionCode-$versionName-$name.apk"
+    }
+}</code></pre>
+        <p>
+          Gradle's default is <code>app-release.apk</code> — identical for every build ever made, so
+          a folder of them is unsortable and the version code, which may only ever increase, is the
+          one thing the name does not tell you. This one is
+          <code>10000-1.0.0-release.apk</code>.
+        </p>
+
+        <h4>R8, deliberately off</h4>
+        <p class="dim">
+          <code>isMinifyEnabled = false</code> stays. This repository is read at least as much as it
+          is run; the tutorial quotes these classes by name, and a stack trace from a released build
+          should name the real one. The APK is 7.4 MB either way.
+        </p>
+
+        <h3>Lint, after nineteen chapters of not looking</h3>
+        <p>
+          Zero errors, 36 warnings. Most were dependency-freshness notices, and two were the
+          deliberate portrait lock Chapter 19 documented. Six warnings across four kinds were real
+          and were fixed, leaving 32: two per-frame
+          <code>mutableStateOf</code> calls on primitives that box on every write during a drag
+          (<code>mutableIntStateOf</code> / <code>mutableFloatStateOf</code>), a
+          <code>modifier</code> parameter that was not the first optional one, a
+          <code>-v26</code> resource qualifier that has been redundant since <code>minSdk</code>
+          became 26, and a missing <code>&lt;monochrome&gt;</code> layer, which is what makes the
+          launcher icon participate in Android 13's themed icons.
+        </p>
+        <p class="dim">
+          Renaming <code>mipmap-anydpi-v26</code> to <code>mipmap-anydpi</code> then failed the
+          build with <em>resource mipmap/ic_launcher not found</em> — a stale incremental
+          resource-merge cache, not the rename. Clearing <code>mergeDebugResources</code> fixed it,
+          which is worth knowing before you revert a correct change because the build disagreed.
+        </p>
+
+        <div class="callout">
+          <span class="icon">VERIFIED</span>
+          <span><strong>163 JVM tests green</strong> after a clean build — 162 before, with three
+          <code>starWeb</code> tests removed alongside the function and four added to pin the
+          fixes. The
+          release APK is <strong>signed and verifies</strong> —
+          <code>apksigner verify</code> reports APK Signature Scheme v2, and
+          <code>aapt2 dump badging</code> confirms <code>versionCode='10000'</code>,
+          <code>versionName='1.0.0'</code>, <code>targetSdkVersion:'35'</code>.
+          <strong>Not verified:</strong> the 8 instrumented tests were not re-run — no device was
+          attached for this session — and none of these four fixes has been confirmed by playing
+          them on hardware. The phantom-lane fix in particular changes what six levels look like,
+          and that claim rests on the tests and the geometry, not on a phone.</span>
+        </div>
+
+        <div class="done-check">
+          <h4>Done when</h4>
+          <ul>
+            <li>Every lane the reducer admits has a wedge of its own to be drawn in, on every shape.</li>
+            <li>One hazard has one rule: spikes are resolved by the rim while playing and by the descent while diving.</li>
+            <li>No branch of a sealed effect contract is unreachable from the reducer.</li>
+            <li>No production function survives only because a test still calls it.</li>
+            <li>The release variant builds signed with a key that is not in the repository, and unsigned without one.</li>
+            <li>The artefact's filename states its version code.</li>
           </ul>
         </div>
       </div>

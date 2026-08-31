@@ -13,3 +13,8 @@ local.properties
 
 # Reference material for study only -- not distributed with this project.
 game_references/
+
+# Release signing credentials -- never committed.
+keystore.properties
+*.jks
+*.keystore

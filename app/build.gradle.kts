@@ -1,4 +1,16 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+/**
+ * Release signing, read from a `keystore.properties` at the repo root that is git-ignored and
+ * never published. Absent on a fresh clone or in CI, in which case the release variant simply
+ * builds unsigned rather than failing the whole configuration phase -- anyone can still build and
+ * study this project without owning the signing key.
+ */
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) keystorePropertiesFile.inputStream().use { load(it) }
+}
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,16 +27,47 @@ android {
         applicationId = "com.carlospinan.tempest.atari"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        // Scheme: MAJOR*10000 + MINOR*100 + PATCH, so 1.0.0 -> 10000 and the code is derivable
+        // from the name by hand at upload time, which is the moment it has to be right.
+        versionCode = 10000
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (keystoreProperties.isNotEmpty()) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // R8 stays off deliberately. This repository is read as much as it is run -- a
+            // stack trace from a released build should name the real class, and the tutorial
+            // quotes these classes by name. The whole APK is a few MB either way.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    /**
+     * Release artefacts are named `<versionCode>-<versionName>-<buildType>.apk`.
+     *
+     * Gradle's default `app-release.apk` is byte-identical in name for every build ever made, so a
+     * folder of them is unsortable and the one fact that must be right at upload -- the version
+     * code, which may only ever increase -- is the one fact the filename does not carry.
+     */
+    applicationVariants.all {
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                "$versionCode-$versionName-$name.apk"
         }
     }
 
