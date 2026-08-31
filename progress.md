@@ -276,19 +276,13 @@ this file is committed — `git status` should be clean.
 
 ---
 
-## Next action — resume here
+## The balance backlog
 
-**State:** phases 0-20 done, all 21 tutorial chapters written, working tree clean, published
-publicly at [cpinan/Tempest-Jetpack-Compose](https://github.com/cpinan/Tempest-Jetpack-Compose)
-under MIT with GitHub Pages serving the tutorial, and **released as
-[v1.0.0](https://github.com/cpinan/Tempest-Jetpack-Compose/releases/tag/v1.0.0)** — a signed
-`10000-1.0.0-release.apk` anyone can sideload. 163 JVM tests green; the 8 instrumented tests were
-last run in Phase 19. Installed and running as `com.carlospinan.tempest.atari` on a physical
-**Motorola Razr 50 Ultra** (Android 16, 165Hz) as well as the Pixel 8 Pro API 33 emulator.
-
-**Signing key:** `~/keystores/tempest-release.jks`, alias `tempest`, credentials in the git-ignored
-`keystore.properties` at the repo root. Lose it and no future build can update an installed v1.0.0.
-Back it up with the `keystore-backup` skill alongside this machine's other release keys.
+> **Looking for "what do I do next"? That is [`docs/STATUS.md`](docs/STATUS.md), not this file.**
+> One handoff, one path — this machine has eleven status files across its projects and the cost of
+> that is a session spent finding out which one is current. `progress.md` is the per-phase archive
+> and the ranked backlog; `docs/STATUS.md` is the moving parts. Signing-key location, the state of
+> the release, and the ordered next action all live there.
 
 **Real play has happened, and there is real feedback.** The Razr's saved state read
 `HIGH SCORE: 7450` / `SKILLSTEP LEVEL: 88`, and the verdict was:
@@ -345,11 +339,12 @@ stretch goals.
 
 ### Before starting anything
 
-Read `README.md` for the architecture rules, then **Remaining** and **Notes worth not
+Read [`docs/STATUS.md`](docs/STATUS.md) first — it carries the next action and a "do not redo"
+list. Then `README.md` for the architecture rules, and **Remaining** plus **Notes worth not
 rediscovering** in this file. The notes section will save a wasted afternoon on the Compose test
 clock. Then run both suites to confirm a green baseline:
 
 ```
-./gradlew build                        # 149 JVM tests
+./gradlew build                        # 163 JVM tests
 ./gradlew connectedDebugAndroidTest    # 8 instrumented, needs a device
 ```

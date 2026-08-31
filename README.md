@@ -208,14 +208,16 @@ game progress deterministic instead of a race against wall-clock time.
 
 | File | What it is |
 |---|---|
+| [`docs/STATUS.md`](docs/STATUS.md) | **Read this first when picking the project up** — next action, what is in flight, what not to re-try |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed in each release, and what each one still has not verified |
 | [`spec.md`](spec.md) | The design spec — rules, scoring, navigation, rendering approach |
 | [`development_plan.md`](development_plan.md) | The original phased build order (phases 0–16; 17–19 were scoped from play feedback and are recorded in `progress.md`) |
 | [`progress.md`](progress.md) | Status, what each phase actually cost, and the ranked list of deferred work |
 | [`delegation_plan.md`](delegation_plan.md) | How phases were split between models, and what got reviewed |
 
-`progress.md` is the one to read first when picking this up again — it ends with a ranked plan and a
-"notes worth not rediscovering" section.
+`docs/STATUS.md` is the one to read first when picking this up again. `progress.md` is the longer
+archive behind it — what each phase actually cost, a ranked backlog, and a "notes worth not
+rediscovering" section.
 
 ---
 
